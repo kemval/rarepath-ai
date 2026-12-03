@@ -1,7 +1,7 @@
 
 import logging
 from datetime import datetime
-from typing import Dict, Any
+from typing import Dict
 import json
 
 class RarePathLogger:

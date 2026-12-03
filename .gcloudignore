@@ -52,3 +52,6 @@ deployment/
 # Notebooks
 *.ipynb
 .ipynb_checkpoints/
+
+# Evaluation output
+evaluation_reports/

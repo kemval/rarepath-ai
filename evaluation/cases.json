@@ -1,0 +1,86 @@
+[
+  {
+    "id": "eds",
+    "diagnosis": "Ehlers-Danlos syndrome (hypermobile)",
+    "aliases": ["Ehlers-Danlos", "EDS", "hypermobility spectrum disorder"],
+    "specialties": ["genetic", "rheumatolog"],
+    "description": "I'm 26 and my joints have always been very flexible. Over the last three years my shoulders and kneecaps partially dislocate several times a month. My skin is soft and stretches more than other people's, I bruise very easily and small cuts leave wide, thin scars. I'm tired all the time and have chronic pain in my hips and back. My mother has similar joints and was told she has 'loose ligaments'."
+  },
+  {
+    "id": "pots",
+    "diagnosis": "Postural orthostatic tachycardia syndrome",
+    "aliases": ["postural orthostatic tachycardia", "POTS"],
+    "specialties": ["cardiolog", "neurolog", "autonomic"],
+    "description": "I'm a 22-year-old woman. Since a bad viral infection last year, whenever I stand up my heart races, I get lightheaded and my vision goes grey. My smartwatch shows my heart rate jumping by more than 40 beats a minute within a few minutes of standing, but my blood pressure stays normal. Showers and standing in queues make it worse, and I feel better lying down. I also have brain fog and constant fatigue."
+  },
+  {
+    "id": "marfan",
+    "diagnosis": "Marfan syndrome",
+    "aliases": ["Marfan"],
+    "specialties": ["genetic", "cardiolog"],
+    "description": "I'm 19, very tall and thin, with long arms and fingers. My chest bone sinks inwards and I have scoliosis. An eye doctor said the lens in one of my eyes has shifted out of place. My father died suddenly at 41 from a tear in his aorta. A school sports check-up found a heart murmur and a widened blood vessel near my heart."
+  },
+  {
+    "id": "myasthenia",
+    "diagnosis": "Myasthenia gravis",
+    "aliases": ["myasthenia gravis", "myasthenia"],
+    "specialties": ["neurolog"],
+    "description": "I'm 34. For four months my eyelids droop and I see double, mostly in the evening; it's better in the morning after sleep. Chewing a steak tires my jaw so much I have to stop halfway, and my voice gets weak and nasal if I talk for a long time. Lifting my arms to dry my hair becomes hard after a minute, but rest helps."
+  },
+  {
+    "id": "wilson",
+    "diagnosis": "Wilson disease",
+    "aliases": ["Wilson disease", "Wilson's disease", "hepatolenticular degeneration"],
+    "specialties": ["hepatolog", "gastroenterolog", "neurolog"],
+    "description": "I'm 17. Blood tests last year showed raised liver enzymes that nobody could explain. Now my hands shake when I write, my handwriting has become messy and my speech is a bit slurred. My parents say my mood changes a lot and my grades dropped. An eye doctor noticed a golden-brown ring around the edge of my irises."
+  },
+  {
+    "id": "fabry",
+    "diagnosis": "Fabry disease",
+    "aliases": ["Fabry"],
+    "specialties": ["genetic", "nephrolog", "metabolic"],
+    "description": "I'm a 30-year-old man. Since childhood I've had burning pain in my hands and feet, especially with fever, heat or exercise, and I hardly sweat. I have tiny dark red spots on my lower belly and around the groin. My urine tests now show protein. My mother's brother needed dialysis in his forties for kidney failure."
+  },
+  {
+    "id": "hht",
+    "diagnosis": "Hereditary hemorrhagic telangiectasia",
+    "aliases": ["hereditary hemorrhagic telangiectasia", "hereditary haemorrhagic telangiectasia", "HHT", "Osler-Weber-Rendu"],
+    "specialties": ["genetic", "hematolog", "otolaryngolog", "pulmonolog"],
+    "description": "I'm 45. Since my teens I've had frequent nosebleeds, several a week now, and I've been treated for iron-deficiency anaemia twice. I have small red spots on my lips, tongue and fingertips that blanch when pressed. My father and my aunt also have lots of nosebleeds, and my aunt had a stroke at 50 that doctors linked to a blood vessel problem in her lungs."
+  },
+  {
+    "id": "porphyria",
+    "diagnosis": "Acute intermittent porphyria",
+    "aliases": ["acute intermittent porphyria", "acute hepatic porphyria", "porphyria"],
+    "specialties": ["hematolog", "hepatolog", "gastroenterolog"],
+    "description": "I'm a 28-year-old woman. Every few months I get attacks of severe belly pain with vomiting and constipation, a fast heart rate and high blood pressure. CT scans and endoscopies were always normal. During attacks my urine turns dark reddish-brown when left standing, and I feel anxious and confused. Attacks seem to follow dieting, drinking or my period, and once started after a new medication."
+  },
+  {
+    "id": "gaucher",
+    "diagnosis": "Gaucher disease type 1",
+    "aliases": ["Gaucher"],
+    "specialties": ["hematolog", "genetic", "metabolic"],
+    "description": "I'm 32 and of Ashkenazi Jewish background. I've been tired for years, bruise easily and my gums bleed when I brush. My belly feels full quickly and a doctor said my spleen and liver are enlarged. Blood tests show low platelets and mild anaemia. I also have deep bone pain in my thighs, and an X-ray showed an unusual shape at the end of my thigh bone."
+  },
+  {
+    "id": "mcas",
+    "diagnosis": "Mast cell activation syndrome / mastocytosis",
+    "aliases": ["mast cell activation", "MCAS", "mastocytosis"],
+    "specialties": ["allergist", "allergy", "immunolog"],
+    "description": "I'm 38. For two years I get sudden flushing of my face and chest, hives and itching, along with stomach cramps, diarrhoea and feeling faint. It's triggered by heat, alcohol, exercise, stress and some foods, sometimes with no obvious reason. Antihistamines help a little. During one episode my blood pressure dropped and I nearly passed out. Allergy skin tests were negative."
+  },
+  {
+    "id": "hae",
+    "diagnosis": "Hereditary angioedema",
+    "aliases": ["hereditary angioedema", "HAE", "C1 esterase inhibitor deficiency", "C1-inhibitor deficiency"],
+    "specialties": ["allergist", "allergy", "immunolog"],
+    "description": "I'm 24. Since my teens I get swelling of my hands, feet, lips or eyelids that lasts two to four days. It isn't itchy and there are no hives. Antihistamines and steroids don't help. Some attacks are severe belly pain with vomiting instead, and once my throat swelled and I had trouble breathing. My mother had similar swelling episodes."
+  },
+  {
+    "id": "fmf",
+    "diagnosis": "Familial Mediterranean fever",
+    "aliases": ["familial Mediterranean fever", "FMF"],
+    "specialties": ["rheumatolog"],
+    "description": "I'm 20 and my family is Armenian. Since childhood I've had attacks every few weeks of high fever with severe belly or chest pain lasting one to three days, then I feel completely normal in between. Sometimes a knee or ankle swells and turns red during the attacks. Blood tests during attacks show very high inflammation, but infections were never found. A cousin has the same episodes."
+  }
+]
