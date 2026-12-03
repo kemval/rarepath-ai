@@ -227,3 +227,32 @@ async def test_each_organization_is_listed_once(orchestrator):
     report = await run(orchestrator)  # both conditions get the same organizations from the fake
 
     assert [c.condition for c in report.community_resources] == ["Ehlers-Danlos Syndrome"]
+
+
+async def test_broader_searches_run_when_pubmed_finds_too_little(orchestrator, monkeypatch):
+    queries = []
+    async def search(query, max_results=20):
+        queries.append(query)
+        if query.count(" ") > 2:  # long generated queries find nothing
+            return []
+        return [Article(pmid=str(len(queries)), title=query, abstract="")]
+    monkeypatch.setattr(orchestrator.pubmed_tool, "search", search)
+
+    report = await run(orchestrator)
+
+    # 2 generated queries, then pairs of the 3 main symptoms
+    assert queries[2:] == ["joint hypermobility stretchy skin", "joint hypermobility easy bruising",
+                           "stretchy skin easy bruising"]
+    assert report.potential_diagnoses
+
+
+async def test_no_broader_search_when_enough_articles(orchestrator, monkeypatch):
+    queries = []
+    async def search(query, max_results=20):
+        queries.append(query)
+        return [Article(pmid=f"{query}-{i}", title=query, abstract="") for i in range(5)]
+    monkeypatch.setattr(orchestrator.pubmed_tool, "search", search)
+
+    await run(orchestrator)
+
+    assert len(queries) == 2

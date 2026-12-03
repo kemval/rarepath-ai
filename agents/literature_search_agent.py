@@ -1,5 +1,6 @@
 import logging
-from typing import List, Set
+from itertools import combinations
+from typing import Dict, List, Set
 
 from google import genai
 
@@ -15,6 +16,7 @@ class LiteratureSearchAgent:
     """Agent that searches medical literature for matching conditions"""
 
     MAX_ARTICLES = 15  # analyzed by the LLM, after removing duplicates
+    MIN_ARTICLES = 5  # below this, broader searches are tried
     MAX_ABSTRACT_CHARS = 2000
 
     def __init__(self, client: genai.Client, pubmed_tool: PubMedTool):
@@ -34,27 +36,36 @@ Symptoms: {symptoms.primary_symptoms}
 Timeline: {symptoms.timeline}
 Severity: {symptoms.severity}
 
-Queries should:
-1. Combine key symptoms
-2. Include relevant medical terms
-3. Focus on rare/uncommon conditions
-4. Use specific diagnostic terminology"""
+Each query must be short: 2-4 key medical terms (PubMed requires every term to match,
+so long queries find nothing). Combine the most distinctive symptoms, using standard
+medical terminology, e.g. "joint hypermobility skin hyperextensibility"."""
 
         queries = (await generate_structured(self.client, query_generation_prompt, SearchQueries)).queries
         logger.debug("Generated %d search queries: %s", len(queries), queries[:3])
 
-        searches = await gather_partial(
-            (self.pubmed_tool.search(query, max_results=10) for query in queries[:3]), "PubMed search"
-        )
-        articles = {}
-        for results in searches:
-            for article in results:
-                articles.setdefault(article.pmid, article)
+        articles = await self._search(queries[:3])
+        if len(articles) < self.MIN_ARTICLES:
+            broader = queries[3:] + broad_queries(symptoms.primary_symptoms)
+            logger.info("Only %d articles found; trying broader searches", len(articles))
+            articles.update({pmid: a for pmid, a in (await self._search(broader[:3])).items() if pmid not in articles})
 
         selected = list(articles.values())[:self.MAX_ARTICLES]
         conditions = await self._analyze_articles(selected, symptoms)
         logger.info("Extracted %d conditions from %d articles", len(conditions), len(selected))
         return conditions
+
+    async def _search(self, queries: List[str]) -> Dict[str, Article]:
+        """Articles found by the queries, run in parallel, each PMID once"""
+        if not queries:
+            return {}
+        searches = await gather_partial(
+            (self.pubmed_tool.search(query, max_results=10) for query in queries), "PubMed search"
+        )
+        articles = {}
+        for results in searches:
+            for article in results:
+                articles.setdefault(article.pmid, article)
+        return articles
 
     async def _analyze_articles(self, articles: List[Article], symptoms: SymptomProfile) -> List[Condition]:
         """Analyze articles to identify potential conditions"""
@@ -90,3 +101,8 @@ def cite_only(condition: Condition, known_pmids: Set[str]) -> Condition:
         logger.warning("Dropped unknown PMIDs for %s: %s", condition.name, unknown)
     cited = [pmid for pmid in dict.fromkeys(condition.pmids) if pmid in known_pmids]
     return condition.model_copy(update={'pmids': cited})
+
+
+def broad_queries(symptoms: List[str]) -> List[str]:
+    """Pairs of the main symptoms: short queries PubMed is likely to match"""
+    return [f"{a} {b}" for a, b in combinations(symptoms[:3], 2)]

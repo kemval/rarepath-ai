@@ -198,7 +198,9 @@ def show_conditions(report: Report):
     if report.warnings.conditions_failed:
         st.warning("The literature search failed, so this list may be incomplete. Please try again in a minute.")
     if not report.potential_diagnoses:
-        st.info("No specific conditions were identified. A primary care doctor is a good place to start.")
+        st.info("We couldn't find research matching this description. Try again adding more detail: when "
+                "it started, how it has changed, other symptoms, family history and any test results. "
+                "A primary care doctor is also a good place to start.")
     for rank, condition in enumerate(report.potential_diagnoses[:5], 1):
         show_condition(rank, condition)
 
