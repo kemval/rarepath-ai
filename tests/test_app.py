@@ -17,6 +17,11 @@ APP = Path(__file__).resolve().parent.parent / "app_streamlit.py"
 SYMPTOMS = "Chronic joint pain, hypermobility and very stretchy skin for three years."
 
 
+class Journeys(list):
+    """(orchestrator, session_id) of each journey started; set should_fail to make them raise"""
+    should_fail = False
+
+
 @pytest.fixture
 def journeys(monkeypatch, tmp_path):
     """Record (orchestrator, session_id) for every journey the app starts"""
@@ -24,10 +29,14 @@ def journeys(monkeypatch, tmp_path):
     monkeypatch.setattr(Config, "GEMINI_API_KEY", "test-key")
     st.cache_resource.clear()  # fresh usage limiter per test
 
-    calls = []
+    calls = Journeys()
 
-    async def fake_journey(self, patient_input, session_id="default", patient_location="United States"):
+    async def fake_journey(self, patient_input, session_id="default", patient_location="United States",
+                           on_progress=None):
         calls.append((self, session_id))
+        if calls.should_fail:
+            raise RuntimeError("Gemini is unavailable")
+        on_progress("🔍 Searching medical literature...")
         return Report(
             executive_summary=f"Report for {session_id}",
             symptom_profile=SymptomProfile(primary_symptoms=["joint pain"]),
@@ -80,3 +89,16 @@ def test_usage_limit_blocks_new_journeys(journeys, monkeypatch):
     assert len(journeys) == 1
     assert any("Usage limit reached" in e.value for e in blocked.error)
     assert blocked.session_state.results is None
+
+
+def test_failed_analysis_shows_error_and_start_over_does_not_rerun_it(journeys):
+    journeys.should_fail = True
+    app = start_analysis(new_session())
+
+    assert any("Gemini is unavailable" in e.value for e in app.error)
+    assert len(journeys) == 1
+
+    app.button[0].click().run()  # "Start over"
+
+    assert len(journeys) == 1  # no second, quota-consuming analysis
+    assert app.text_area[0].label == "Enter your symptoms here:"

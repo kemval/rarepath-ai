@@ -1,11 +1,16 @@
+import asyncio
+import json
 import logging
+import threading
 import time
 import xml.etree.ElementTree as ET
 from typing import List
 
-import requests
+import aiohttp
 
+from config import Config
 from models import Article
+from utils.retry_utils import async_retry_with_backoff
 
 logger = logging.getLogger(f"rarepath.{__name__}")
 
@@ -14,11 +19,20 @@ class PubMedTool:
     """Tool for searching PubMed medical literature"""
 
     BASE_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/"
+    TIMEOUT = aiohttp.ClientTimeout(total=15)
+
+    # NCBI allows 3 requests/second per IP without an API key, 10 with one.
+    # The schedule is shared by every instance and thread of this process, with
+    # a margin because concurrent requests can arrive closer than they left;
+    # a 429 that still gets through is retried with backoff.
+    _schedule_lock = threading.Lock()
+    _next_request_at = 0.0
 
     def __init__(self, api_key: str = ""):
         self.api_key = api_key
+        self.min_interval = 0.12 if api_key else 0.5
 
-    def search(self, query: str, max_results: int = 20) -> List[Article]:
+    async def search(self, query: str, max_results: int = 20) -> List[Article]:
         """
         Search PubMed for articles matching the query
 
@@ -30,40 +44,44 @@ class PubMedTool:
             Articles with title, abstract, authors, etc.
 
         Raises:
-            requests.RequestException: if PubMed cannot be reached or returns an error
+            aiohttp.ClientError: if PubMed cannot be reached or returns an error
         """
-        search_params = {
-            'db': 'pubmed',
-            'term': query,
-            'retmax': max_results,
-            'retmode': 'json',
-            'sort': 'relevance'
-        }
+        async with aiohttp.ClientSession(timeout=self.TIMEOUT) as session:
+            search_results = json.loads(await self._get(session, "esearch.fcgi", {
+                'db': 'pubmed',
+                'term': query,
+                'retmax': max_results,
+                'retmode': 'json',
+                'sort': 'relevance'
+            }))
+            id_list = search_results.get('esearchresult', {}).get('idlist', [])
+            if not id_list:
+                return []
+
+            xml_text = await self._get(session, "efetch.fcgi", {
+                'db': 'pubmed',
+                'id': ','.join(id_list),
+                'retmode': 'xml'
+            })
+
+        return self._parse_pubmed_xml(xml_text)
+
+    @async_retry_with_backoff(max_retries=Config.MAX_RETRIES, initial_delay=Config.INITIAL_RETRY_DELAY)
+    async def _get(self, session: aiohttp.ClientSession, endpoint: str, params: dict) -> str:
+        await self._wait_for_slot()
         if self.api_key:
-            search_params['api_key'] = self.api_key
+            params = {**params, 'api_key': self.api_key}
+        async with session.get(f"{self.BASE_URL}{endpoint}", params=params) as response:
+            response.raise_for_status()
+            return await response.text()
 
-        response = requests.get(f"{self.BASE_URL}esearch.fcgi", params=search_params, timeout=10)
-        response.raise_for_status()
-
-        id_list = response.json().get('esearchresult', {}).get('idlist', [])
-        if not id_list:
-            return []
-
-        # NCBI allows 3 requests/second without an API key
-        time.sleep(0.34)
-
-        fetch_params = {
-            'db': 'pubmed',
-            'id': ','.join(id_list),
-            'retmode': 'xml'
-        }
-        if self.api_key:
-            fetch_params['api_key'] = self.api_key
-
-        fetch_response = requests.get(f"{self.BASE_URL}efetch.fcgi", params=fetch_params, timeout=15)
-        fetch_response.raise_for_status()
-
-        return self._parse_pubmed_xml(fetch_response.text)
+    async def _wait_for_slot(self):
+        """Space requests to respect NCBI's per-IP rate limit"""
+        with PubMedTool._schedule_lock:
+            now = time.monotonic()
+            slot = max(now, PubMedTool._next_request_at)
+            PubMedTool._next_request_at = slot + self.min_interval
+        await asyncio.sleep(slot - now)
 
     def _parse_pubmed_xml(self, xml_text: str) -> List[Article]:
         """Parse PubMed XML response into structured data"""

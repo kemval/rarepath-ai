@@ -150,9 +150,22 @@ async def main():
         location = "United States" if args.demo else input("\nWhat's your location (city, state, or country)? ")
     location = location.strip() or "United States"
 
+    print("\n" + "=" * 60)
     orchestrator = RarePathOrchestrator(Config.GEMINI_API_KEY)
-    report = await orchestrator.run_diagnostic_journey(patient_input, patient_location=location)
+    try:
+        report = await orchestrator.run_diagnostic_journey(
+            patient_input, patient_location=location, on_progress=print
+        )
+    except Exception as e:
+        print(f"\n❌ Error during diagnostic journey: {e}")
+        print("\n💡 Troubleshooting tips:")
+        print("  • Check your internet connection")
+        print("  • Verify your Gemini API key is valid and has quota remaining")
+        print("  • If you hit rate limits, wait a few minutes and try again")
+        raise SystemExit(1)
+
     display_report(report)
+    orchestrator.logger.print_summary()
 
 
 if __name__ == "__main__":

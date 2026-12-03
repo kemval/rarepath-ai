@@ -1,12 +1,10 @@
-import logging
 from typing import List
 
 from google import genai
 
 from models import CommunityResources, Condition
+from utils.gather import gather_partial
 from utils.llm import generate_grounded
-
-logger = logging.getLogger(f"rarepath.{__name__}")
 
 
 class CommunityConnectorAgent:
@@ -19,16 +17,16 @@ class CommunityConnectorAgent:
         """
         Find patient advocacy groups and support communities.
 
-        A failure for one condition is logged and skipped; if every condition
-        fails, the last error is raised so the orchestrator can report it.
+        Conditions are searched concurrently. A failure for one condition is
+        logged and skipped; if every condition fails, the error is raised so
+        the orchestrator can report it.
         """
-
         top_conditions = sorted(conditions, key=lambda c: c.confidence, reverse=True)[:3]
-        communities = []
-        last_error = None
+        names = list(dict.fromkeys(c.name for c in top_conditions))
+        return await gather_partial((self._find_for(name) for name in names), "Community search")
 
-        for condition in top_conditions:
-            community_prompt = f"""Find patient support communities and resources for people with {condition.name}.
+    async def _find_for(self, condition_name: str) -> CommunityResources:
+        community_prompt = f"""Find patient support communities and resources for people with {condition_name}.
 
 Look for:
 1. Official patient advocacy organizations (e.g., foundations, associations)
@@ -46,14 +44,5 @@ Provide:
 
 Return top 5 resources."""
 
-            try:
-                resources, sources = await generate_grounded(self.client, community_prompt)
-                communities.append(CommunityResources(condition=condition.name, resources=resources, sources=sources))
-            except Exception as e:
-                logger.warning("Community search failed for %s: %s", condition.name, e)
-                last_error = e
-
-        if not communities and last_error is not None:
-            raise last_error
-
-        return communities
+        resources, sources = await generate_grounded(self.client, community_prompt)
+        return CommunityResources(condition=condition_name, resources=resources, sources=sources)

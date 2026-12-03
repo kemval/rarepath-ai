@@ -1,5 +1,5 @@
+import aiohttp
 import pytest
-import requests
 
 from agents.trial_matcher import TrialMatcherAgent
 from models import ClinicalTrial, Condition, SymptomProfile
@@ -19,53 +19,53 @@ class FakeTrialsTool:
         self.errors = set(errors)  # terms that fail
         self.calls = []
 
-    def search(self, condition, max_results=10, location=""):
+    async def search(self, condition, max_results=10, location=""):
         self.calls.append((condition, location))
         if condition in self.errors:
-            raise requests.HTTPError("503 Server Error")
+            raise aiohttp.ClientConnectionError("ClinicalTrials.gov unreachable")
         return [ClinicalTrial(nct_id=nct, title=nct) for nct in self.results.get((condition, location), [])]
 
 
-def test_searches_top_three_conditions_near_patient_and_deduplicates():
+async def test_searches_top_three_conditions_near_patient_and_deduplicates():
     tool = FakeTrialsTool({
         ("Ehlers-Danlos Syndrome", "Boston"): ["NCT1", "NCT2"],
         ("Marfan Syndrome", "Boston"): ["NCT2", "NCT3"],
     })
 
-    trials, near = TrialMatcherAgent(tool).find_trials(CONDITIONS, SYMPTOMS, "Boston")
+    trials, near = await TrialMatcherAgent(tool).find_trials(CONDITIONS, SYMPTOMS, "Boston")
 
     assert [c for c, _ in tool.calls] == ["Ehlers-Danlos Syndrome", "Marfan Syndrome", "Loeys-Dietz Syndrome"]
     assert [t.nct_id for t in trials] == ["NCT1", "NCT2", "NCT3"]
     assert near is True
 
 
-def test_falls_back_to_any_location_when_none_nearby():
+async def test_falls_back_to_any_location_when_none_nearby():
     tool = FakeTrialsTool({("Ehlers-Danlos Syndrome", ""): ["NCT9"]})
 
-    trials, near = TrialMatcherAgent(tool).find_trials(CONDITIONS, SYMPTOMS, "Madrid")
+    trials, near = await TrialMatcherAgent(tool).find_trials(CONDITIONS, SYMPTOMS, "Madrid")
 
     assert [t.nct_id for t in trials] == ["NCT9"]
     assert near is False
 
 
-def test_uses_main_symptom_when_no_conditions_were_found():
+async def test_uses_main_symptom_when_no_conditions_were_found():
     tool = FakeTrialsTool({("joint hypermobility", "Boston"): ["NCT5"]})
 
-    trials, _ = TrialMatcherAgent(tool).find_trials([], SYMPTOMS, "Boston")
+    trials, _ = await TrialMatcherAgent(tool).find_trials([], SYMPTOMS, "Boston")
 
     assert [t.nct_id for t in trials] == ["NCT5"]
 
 
-def test_one_failing_search_does_not_hide_the_others():
+async def test_one_failing_search_does_not_hide_the_others():
     tool = FakeTrialsTool({("Marfan Syndrome", "Boston"): ["NCT3"]}, errors={"Ehlers-Danlos Syndrome"})
 
-    trials, _ = TrialMatcherAgent(tool).find_trials(CONDITIONS, SYMPTOMS, "Boston")
+    trials, _ = await TrialMatcherAgent(tool).find_trials(CONDITIONS, SYMPTOMS, "Boston")
 
     assert [t.nct_id for t in trials] == ["NCT3"]
 
 
-def test_raises_when_every_search_fails():
+async def test_raises_when_every_search_fails():
     tool = FakeTrialsTool(errors={c.name for c in CONDITIONS})
 
-    with pytest.raises(requests.HTTPError):
-        TrialMatcherAgent(tool).find_trials(CONDITIONS, SYMPTOMS, "Boston")
+    with pytest.raises(aiohttp.ClientConnectionError):
+        await TrialMatcherAgent(tool).find_trials(CONDITIONS, SYMPTOMS, "Boston")

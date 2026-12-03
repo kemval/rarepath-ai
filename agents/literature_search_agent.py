@@ -5,6 +5,7 @@ from google import genai
 
 from models import Article, Condition, ConditionList, SearchQueries, SymptomProfile
 from tools.pubmed_tool import PubMedTool
+from utils.gather import gather_partial
 from utils.llm import generate_structured
 
 logger = logging.getLogger(f"rarepath.{__name__}")
@@ -42,10 +43,11 @@ Queries should:
         queries = (await generate_structured(self.client, query_generation_prompt, SearchQueries)).queries
         logger.debug("Generated %d search queries: %s", len(queries), queries[:3])
 
+        searches = await gather_partial(
+            (self.pubmed_tool.search(query, max_results=10) for query in queries[:3]), "PubMed search"
+        )
         articles = {}
-        for query in queries[:3]:
-            results = self.pubmed_tool.search(query, max_results=10)
-            logger.debug("PubMed returned %d articles for %r", len(results), query[:50])
+        for results in searches:
             for article in results:
                 articles.setdefault(article.pmid, article)
 

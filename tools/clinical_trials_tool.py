@@ -1,16 +1,20 @@
 from typing import Dict, List
 
-import requests
+import aiohttp
 
+from config import Config
 from models import ClinicalTrial
+from utils.retry_utils import async_retry_with_backoff
 
 
 class ClinicalTrialsTool:
     """Tool for searching ClinicalTrials.gov"""
 
     BASE_URL = "https://clinicaltrials.gov/api/v2/studies"
+    TIMEOUT = aiohttp.ClientTimeout(total=10)
 
-    def search(self, condition: str, max_results: int = 10, location: str = "") -> List[ClinicalTrial]:
+    @async_retry_with_backoff(max_retries=Config.MAX_RETRIES, initial_delay=Config.INITIAL_RETRY_DELAY)
+    async def search(self, condition: str, max_results: int = 10, location: str = "") -> List[ClinicalTrial]:
         """
         Search for recruiting clinical trials matching a condition
 
@@ -23,7 +27,7 @@ class ClinicalTrialsTool:
             Recruiting trials
 
         Raises:
-            requests.RequestException: if ClinicalTrials.gov cannot be reached or returns an error
+            aiohttp.ClientError: if ClinicalTrials.gov cannot be reached or returns an error
         """
         params = {
             'query.cond': condition,
@@ -34,11 +38,13 @@ class ClinicalTrialsTool:
         if location:
             params['query.locn'] = location
 
-        response = requests.get(self.BASE_URL, params=params, timeout=10)
-        response.raise_for_status()
+        async with aiohttp.ClientSession(timeout=self.TIMEOUT) as session:
+            async with session.get(self.BASE_URL, params=params) as response:
+                response.raise_for_status()
+                data = await response.json()
 
         trials = []
-        for study in response.json().get('studies', []):
+        for study in data.get('studies', []):
             protocol = study.get('protocolSection', {})
             identification = protocol.get('identificationModule', {})
             nct_id = identification.get('nctId', '')

@@ -1,12 +1,10 @@
-import logging
 from typing import List
 
 from google import genai
 
 from models import Condition, SpecialistRecommendation, SpecialtyInfo
+from utils.gather import gather_partial
 from utils.llm import generate_grounded, generate_structured
-
-logger = logging.getLogger(f"rarepath.{__name__}")
 
 
 class SpecialistFinderAgent:
@@ -23,31 +21,18 @@ class SpecialistFinderAgent:
         """
         Find specialists who treat the top suspected conditions.
 
-        A failure for one condition is logged and skipped; if every condition
-        fails, the last error is raised so the orchestrator can report it.
+        Conditions are searched concurrently. A failure for one condition is
+        logged and skipped; if every condition fails, the error is raised so
+        the orchestrator can report it.
         """
-
         top_conditions = sorted(conditions, key=lambda c: c.confidence, reverse=True)[:3]
-        recommendations = {}
-        last_error = None
+        names = list(dict.fromkeys(c.name for c in top_conditions))
+        return await gather_partial((self._find_for(name, location) for name in names), "Specialist search")
 
-        for condition in top_conditions:
-            if condition.name in recommendations:
-                continue
-            try:
-                specialty_info = await self._get_specialty_info(condition.name)
-                text, sources = await self._search_specialists(specialty_info, condition.name, location)
-                recommendations[condition.name] = SpecialistRecommendation(
-                    condition=condition.name, recommendations=text, sources=sources
-                )
-            except Exception as e:
-                logger.warning("Specialist search failed for %s: %s", condition.name, e)
-                last_error = e
-
-        if not recommendations and last_error is not None:
-            raise last_error
-
-        return list(recommendations.values())
+    async def _find_for(self, condition_name: str, location: str) -> SpecialistRecommendation:
+        specialty_info = await self._get_specialty_info(condition_name)
+        text, sources = await self._search_specialists(specialty_info, condition_name, location)
+        return SpecialistRecommendation(condition=condition_name, recommendations=text, sources=sources)
 
     async def _get_specialty_info(self, condition_name: str) -> SpecialtyInfo:
         """Ask which specialties diagnose and treat the condition"""

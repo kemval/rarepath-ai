@@ -1,5 +1,5 @@
+import aiohttp
 import pytest
-import requests
 
 from agents.history_compiler import DEFAULT_NEXT_STEPS
 from config import Config
@@ -39,7 +39,9 @@ async def test_conditions_cite_only_articles_retrieved_from_pubmed(orchestrator)
 async def test_literature_analysis_gets_each_article_once_with_full_abstract(orchestrator, gemini, monkeypatch):
     long_abstract = "BACKGROUND: " + "hypermobility " * 100 + "CONCLUSIONS: end"
     article = Article(pmid="7", title="EDS cohort", abstract=long_abstract)
-    monkeypatch.setattr(orchestrator.pubmed_tool, "search", lambda query, max_results=20: [article])
+    async def search(query, max_results=20):
+        return [article]
+    monkeypatch.setattr(orchestrator.pubmed_tool, "search", search)
 
     await run(orchestrator)
 
@@ -101,8 +103,8 @@ async def test_literature_failure_is_reported_not_hidden(orchestrator, gemini):
 
 
 async def test_pubmed_outage_is_reported(orchestrator, monkeypatch):
-    def outage(query, max_results=20):
-        raise requests.ConnectionError("PubMed unreachable")
+    async def outage(query, max_results=20):
+        raise aiohttp.ClientConnectionError("PubMed unreachable")
     monkeypatch.setattr(orchestrator.pubmed_tool, "search", outage)
 
     report = await run(orchestrator)
@@ -111,8 +113,8 @@ async def test_pubmed_outage_is_reported(orchestrator, monkeypatch):
 
 
 async def test_trials_outage_is_reported(orchestrator, monkeypatch):
-    def outage(condition, max_results=10, location=""):
-        raise requests.HTTPError("503 Server Error")
+    async def outage(condition, max_results=10, location=""):
+        raise aiohttp.ClientConnectionError("ClinicalTrials.gov unreachable")
     monkeypatch.setattr(orchestrator.trials_tool, "search", outage)
 
     report = await run(orchestrator)
@@ -172,3 +174,21 @@ def test_ncbi_api_key_reaches_pubmed(gemini, monkeypatch):
     orch = orchestrator_module.RarePathOrchestrator("test-key")
 
     assert orch.pubmed_tool.api_key == "ncbi-test-key"
+
+
+async def test_independent_gemini_calls_run_concurrently_within_the_cap(orchestrator, gemini, monkeypatch):
+    monkeypatch.setattr(Config, "MAX_CONCURRENT_GEMINI_CALLS", 3)
+
+    await run(orchestrator)
+
+    assert gemini.max_in_flight == 3  # specialists, communities and report sections overlap
+
+
+async def test_progress_is_reported_step_by_step(orchestrator):
+    messages = []
+
+    await orchestrator.run_diagnostic_journey("joint pain and bruising", on_progress=messages.append)
+
+    assert messages[0] == "📋 Analyzing your symptoms..."
+    assert "✓ Found 2 potential conditions" in messages
+    assert messages[-1].startswith("✓ Report ready")

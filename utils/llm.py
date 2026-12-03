@@ -6,6 +6,8 @@ backoff are applied in one place. Errors are raised, never swallowed: callers
 decide whether a failure is fatal or can degrade gracefully.
 """
 
+import asyncio
+import weakref
 from typing import List, Optional, Tuple, Type, TypeVar
 
 from google import genai
@@ -18,6 +20,19 @@ from utils.retry_utils import async_retry_with_backoff
 
 T = TypeVar("T", bound=BaseModel)
 
+# One semaphore per event loop: an asyncio.Semaphore cannot be shared across
+# loops, and the Streamlit app runs each diagnostic journey in its own loop.
+_concurrency_limits: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]" = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _concurrency_limit() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    if loop not in _concurrency_limits:
+        _concurrency_limits[loop] = asyncio.Semaphore(Config.MAX_CONCURRENT_GEMINI_CALLS)
+    return _concurrency_limits[loop]
+
 
 @async_retry_with_backoff(
     max_retries=Config.MAX_RETRIES,
@@ -25,11 +40,13 @@ T = TypeVar("T", bound=BaseModel)
     max_delay=Config.MAX_RETRY_DELAY,
 )
 async def _generate(client: genai.Client, prompt: str, config: Optional[dict] = None) -> types.GenerateContentResponse:
-    response = await client.aio.models.generate_content(
-        model=Config.MODEL_NAME,
-        contents=prompt,
-        config={'system_instruction': Config.SYSTEM_PROMPT, **(config or {})},
-    )
+    # Held per attempt, so a call waiting to retry does not block the others
+    async with _concurrency_limit():
+        response = await client.aio.models.generate_content(
+            model=Config.MODEL_NAME,
+            contents=prompt,
+            config={'system_instruction': Config.SYSTEM_PROMPT, **(config or {})},
+        )
     if not response.text:
         raise RuntimeError("Gemini returned an empty response")
     return response

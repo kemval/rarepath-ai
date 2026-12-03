@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from typing import Awaitable, List, TypeVar
 
@@ -53,14 +54,16 @@ class HistoryCompilerAgent:
         Compile all findings into a report. Each generated section falls back to
         a safe default if Gemini fails after retries, so a report is always produced.
         """
-        patient_summary = await self._with_fallback(
-            self._generate_patient_summary(symptoms), DEFAULT_SUMMARY, "summary")
-        condition_analysis = await self._with_fallback(
-            self._analyze_conditions(conditions, symptoms), conditions, "condition analysis")
-        next_steps = await self._with_fallback(
-            self._generate_next_steps(condition_analysis, symptoms), DEFAULT_NEXT_STEPS, "next steps")
-        questions = await self._with_fallback(
-            self._generate_doctor_questions(condition_analysis), DEFAULT_DOCTOR_QUESTIONS, "doctor questions")
+        patient_summary, condition_analysis = await asyncio.gather(
+            self._with_fallback(self._generate_patient_summary(symptoms), DEFAULT_SUMMARY, "summary"),
+            self._with_fallback(self._analyze_conditions(conditions, symptoms), conditions, "condition analysis"),
+        )
+        next_steps, questions = await asyncio.gather(
+            self._with_fallback(
+                self._generate_next_steps(condition_analysis, symptoms), DEFAULT_NEXT_STEPS, "next steps"),
+            self._with_fallback(
+                self._generate_doctor_questions(condition_analysis), DEFAULT_DOCTOR_QUESTIONS, "doctor questions"),
+        )
 
         return Report(
             executive_summary=patient_summary,

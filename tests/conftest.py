@@ -50,6 +50,8 @@ class FakeGemini:
         self.configs = {}  # route -> config of the last call
         self.prompts = {}  # route -> prompt of the last call
         self.responses = {}  # route -> override for ROUTES text
+        self.in_flight = 0
+        self.max_in_flight = 0
         self.failures = {}
 
     def fail(self, route: str, error: Exception, times: int = None, only_if: str = None):
@@ -62,6 +64,13 @@ class FakeGemini:
         self.calls[route] += 1
         self.configs[route] = config
         self.prompts[route] = contents
+
+        self.in_flight += 1
+        self.max_in_flight = max(self.max_in_flight, self.in_flight)
+        try:
+            await asyncio.sleep(0.01)  # let concurrent calls overlap
+        finally:
+            self.in_flight -= 1
 
         if route in self.failures:
             error, times, only_if = self.failures[route]
@@ -89,11 +98,14 @@ TRIALS = [
 ]
 
 
+_real_sleep = asyncio.sleep
+
+
 @pytest.fixture(autouse=True)
 def no_sleep(monkeypatch):
-    """Skip rate-limit and retry back-off waits"""
-    async def instant(_seconds):
-        return None
+    """Skip retry back-off and rate-limit waits, but still yield to the event loop"""
+    async def instant(_seconds, result=None):
+        return await _real_sleep(0, result)
     monkeypatch.setattr(asyncio, "sleep", instant)
 
 
@@ -109,6 +121,12 @@ def orchestrator(gemini, monkeypatch, tmp_path):
 
     monkeypatch.setattr(orchestrator_module.genai, "Client", lambda api_key: gemini)
     orch = orchestrator_module.RarePathOrchestrator("test-key")
-    monkeypatch.setattr(orch.pubmed_tool, "search", lambda query, max_results=20: list(PUBMED_ARTICLES))
-    monkeypatch.setattr(orch.trials_tool, "search", lambda condition, max_results=10, location="": list(TRIALS))
+    async def pubmed_search(query, max_results=20):
+        return list(PUBMED_ARTICLES)
+
+    async def trials_search(condition, max_results=10, location=""):
+        return list(TRIALS)
+
+    monkeypatch.setattr(orch.pubmed_tool, "search", pubmed_search)
+    monkeypatch.setattr(orch.trials_tool, "search", trials_search)
     return orch

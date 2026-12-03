@@ -5,9 +5,11 @@ Handles rate limiting and transient errors
 
 import asyncio
 import functools
-import time
-from typing import Callable, Any
 import logging
+from typing import Any, Callable
+
+import aiohttp
+from google.genai import errors as genai_errors
 
 logger = logging.getLogger(f"rarepath.{__name__}")
 
@@ -18,7 +20,24 @@ class RetryConfig:
     INITIAL_DELAY = 2.0  # seconds
     MAX_DELAY = 60.0  # seconds
     BACKOFF_MULTIPLIER = 2.0
-    RETRY_STATUS_CODES = [429, 503, 500]  # Rate limit, service unavailable, internal error
+    RETRY_STATUS_CODES = {429, 500, 502, 503, 504}  # rate limit and transient server errors
+
+
+def is_retriable(error: Exception) -> bool:
+    """
+    Rate limits, transient server errors and dropped connections are worth
+    retrying. Uses the HTTP status when the error carries one (google-genai
+    APIError.code, aiohttp ClientResponseError.status); the message is only a
+    fallback, since it may contain unrelated numbers such as IDs in a URL.
+    """
+    if isinstance(error, (aiohttp.ClientConnectionError, asyncio.TimeoutError)):
+        return True
+    if isinstance(error, aiohttp.ClientResponseError):
+        return error.status in RetryConfig.RETRY_STATUS_CODES
+    if isinstance(error, genai_errors.APIError):
+        return error.code in RetryConfig.RETRY_STATUS_CODES
+    message = str(error)
+    return any(marker in message for marker in ("429", "RESOURCE_EXHAUSTED", "500", "503"))
 
 
 def async_retry_with_backoff(
@@ -54,12 +73,8 @@ def async_retry_with_backoff(
                 except Exception as e:
                     last_exception = e
                     error_msg = str(e)
-                    
-                    # Check if this is a retriable error
-                    is_rate_limit = '429' in error_msg or 'RESOURCE_EXHAUSTED' in error_msg
-                    is_server_error = '503' in error_msg or '500' in error_msg
-                    
-                    if not (is_rate_limit or is_server_error):
+
+                    if not is_retriable(e):
                         # Not a retriable error, raise immediately
                         logger.error(f"Non-retriable error in {func.__name__}: {error_msg}")
                         raise
@@ -87,30 +102,3 @@ def async_retry_with_backoff(
         
         return wrapper
     return decorator
-
-
-class RateLimiter:
-    """Simple rate limiter to prevent API quota exhaustion"""
-    
-    def __init__(self, calls_per_minute: int = 15):
-        """
-        Initialize rate limiter
-        
-        Args:
-            calls_per_minute: Maximum number of calls allowed per minute
-        """
-        self.calls_per_minute = calls_per_minute
-        self.min_interval = 60.0 / calls_per_minute  # seconds between calls
-        self.last_call_time = 0.0
-    
-    async def acquire(self):
-        """Wait if necessary to respect rate limit"""
-        current_time = time.time()
-        time_since_last_call = current_time - self.last_call_time
-        
-        if time_since_last_call < self.min_interval:
-            wait_time = self.min_interval - time_since_last_call
-            logger.debug(f"Rate limiting: waiting {wait_time:.2f}s")
-            await asyncio.sleep(wait_time)
-        
-        self.last_call_time = time.time()

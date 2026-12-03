@@ -4,7 +4,6 @@ A user-friendly web interface for the rare disease diagnostic assistant
 """
 
 import asyncio
-import time
 import uuid
 
 import streamlit as st
@@ -98,7 +97,7 @@ def client_key() -> str:
         return forwarded.split(",")[-1].strip()
     return st.context.ip_address or st.session_state.session_id
 
-def run_diagnosis(patient_input: str, location: str):
+def run_diagnosis(patient_input: str, location: str, on_progress):
     """Run the diagnostic journey with this session's orchestrator"""
     orchestrator = get_session_orchestrator()
     loop = asyncio.new_event_loop()
@@ -107,6 +106,7 @@ def run_diagnosis(patient_input: str, location: str):
             patient_input=patient_input,
             session_id=st.session_state.session_id,
             patient_location=location,
+            on_progress=on_progress,
         ))
     finally:
         loop.close()
@@ -203,46 +203,29 @@ else:
         disabled=True
     )
     
+    if st.session_state.get('error'):
+        st.error(f"❌ Error during analysis: {st.session_state.error}")
+        st.info("💡 Please wait a few moments and try again.")
+        if st.button("🔄 Start over"):
+            st.session_state.diagnosis_complete = False
+            st.session_state.error = None
+            st.rerun()
+        st.stop()
+
     if st.session_state.results is None:
-        # Run diagnosis
-        with st.spinner("🔬 Analyzing your symptoms... This may take 30-60 seconds..."):
-            progress_bar = st.progress(0)
-            status_text = st.empty()
-            
-            # Show progress updates
-            status_text.text("📋 Collecting symptom information...")
-            progress_bar.progress(20)
-            time.sleep(0.5)
-            
-            status_text.text("🔍 Searching medical literature...")
-            progress_bar.progress(40)
-            
-            # Run actual diagnosis
+        with st.status("🔬 Analyzing your symptoms... This usually takes under a minute.", expanded=True) as status:
+            def show_progress(message: str):
+                status.update(label=message)
+                st.write(message)
+
             try:
-                results = run_diagnosis(patient_input, location)
-                st.session_state.results = results
-                
-                status_text.text("👨‍⚕️ Finding specialists...")
-                progress_bar.progress(70)
-                time.sleep(0.3)
-                
-                status_text.text("📊 Compiling report...")
-                progress_bar.progress(100)
-                time.sleep(0.3)
-                
-                status_text.empty()
-                progress_bar.empty()
-                st.success("✅ Analysis complete!")
-                
+                st.session_state.results = run_diagnosis(patient_input, location, show_progress)
+                status.update(label="✅ Analysis complete!", state="complete", expanded=False)
             except Exception as e:
-                st.error(f"❌ Error during analysis: {str(e)}")
-                st.info("💡 Try again in a few moments if you hit API rate limits")
-                if st.button("🔄 Reset"):
-                    st.session_state.diagnosis_complete = False
-                    st.session_state.results = None
-                    st.rerun()
-                st.stop()
-    
+                status.update(label="❌ Analysis failed", state="error")
+                st.session_state.error = str(e)
+                st.rerun()
+
     # Display results
     report = st.session_state.results
     if report:

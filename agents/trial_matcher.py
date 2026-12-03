@@ -1,10 +1,8 @@
-import logging
 from typing import List, Tuple
 
 from models import ClinicalTrial, Condition, SymptomProfile
 from tools.clinical_trials_tool import ClinicalTrialsTool
-
-logger = logging.getLogger(f"rarepath.{__name__}")
+from utils.gather import gather_partial
 
 
 class TrialMatcherAgent:
@@ -16,7 +14,7 @@ class TrialMatcherAgent:
     def __init__(self, trials_tool: ClinicalTrialsTool):
         self.trials_tool = trials_tool
 
-    def find_trials(
+    async def find_trials(
         self,
         conditions: List[Condition],
         symptoms: SymptomProfile,
@@ -38,27 +36,18 @@ class TrialMatcherAgent:
             return [], False
 
         if location:
-            nearby = self._search(terms, location)
+            nearby = await self._search(terms, location)
             if nearby:
                 return nearby, True
-        return self._search(terms, ""), False
+        return await self._search(terms, ""), False
 
-    def _search(self, terms: List[str], location: str) -> List[ClinicalTrial]:
+    async def _search(self, terms: List[str], location: str) -> List[ClinicalTrial]:
+        searches = await gather_partial(
+            (self.trials_tool.search(term, max_results=self.TRIALS_PER_TERM, location=location) for term in terms),
+            "Clinical trials search",
+        )
         trials = {}
-        last_error = None
-        succeeded = False
-
-        for term in terms:
-            try:
-                results = self.trials_tool.search(term, max_results=self.TRIALS_PER_TERM, location=location)
-                succeeded = True
-            except Exception as e:
-                logger.warning("Trial search failed for %s: %s", term, e)
-                last_error = e
-                continue
+        for results in searches:
             for trial in results:
                 trials.setdefault(trial.nct_id, trial)
-
-        if not succeeded and last_error is not None:
-            raise last_error
         return list(trials.values())[:self.MAX_TRIALS]

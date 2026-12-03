@@ -19,8 +19,8 @@ class Config:
     INITIAL_RETRY_DELAY = 1.0
     MAX_RETRY_DELAY = 60.0
     
-    # Rate Limiting (calls per minute)
-    RATE_LIMIT_CALLS_PER_MINUTE = 10
+    # Gemini calls in flight at once within one diagnostic journey
+    MAX_CONCURRENT_GEMINI_CALLS = 4
 
     # Usage limits for the public web app (diagnostic journeys per hour)
     JOURNEYS_PER_CLIENT_PER_HOUR = int(os.getenv("JOURNEYS_PER_CLIENT_PER_HOUR", "5"))

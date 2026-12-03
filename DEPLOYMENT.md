@@ -127,7 +127,8 @@ pip install -r requirements.txt --upgrade
 
 ### API Rate Limits
 - The app includes automatic retry logic
-- Rate limited to 10 calls/minute to prevent quota exhaustion
+- At most 4 Gemini calls run at once per analysis (`MAX_CONCURRENT_GEMINI_CALLS` in `config.py`)
+- PubMed requests are spaced to respect NCBI's limit; set `NCBI_API_KEY` for a higher limit
 - If you hit limits, wait 60 seconds and try again
 
 ### Streamlit Cloud Issues
