@@ -78,22 +78,26 @@ For more control and scalability.
    gcloud config set project YOUR_PROJECT_ID
    ```
 
-2. **Enable APIs**
+2. **Deploy with the script**
    ```bash
-   gcloud services enable run.googleapis.com cloudbuild.googleapis.com
+   GCP_PROJECT_ID=YOUR_PROJECT_ID ./deploy_cloud_run.sh
+   ```
+   The script enables the required APIs, stores your Gemini API key in
+   **Secret Manager** (it asks for it once, with hidden input), grants Cloud Run
+   access to it and deploys with `--set-secrets`. The key is never stored as a
+   plain environment variable.
+
+   Rotate the key later with:
+   ```bash
+   printf '%s' NEW_KEY | gcloud secrets versions add gemini-api-key --data-file=-
    ```
 
-3. **Deploy**
-   ```bash
-   gcloud run deploy rarepath-ai \
-     --source . \
-     --platform managed \
-     --region us-central1 \
-     --allow-unauthenticated \
-     --set-env-vars GEMINI_API_KEY=your-key-here \
-     --memory 2Gi \
-     --timeout 300
-   ```
+3. **Usage limits** (optional)
+
+   The app is public, so it limits diagnostic journeys to protect your Gemini quota.
+   Defaults: 5 per client and 60 per server instance per hour, with at most 3 instances.
+   Override with the `JOURNEYS_PER_CLIENT_PER_HOUR` and `JOURNEYS_PER_INSTANCE_PER_HOUR`
+   environment variables.
 
 **Cost:** Free tier includes 2M requests/month. Typical usage: $0-10/month.
 

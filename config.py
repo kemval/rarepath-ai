@@ -22,7 +22,11 @@ class Config:
     
     # Rate Limiting (calls per minute)
     RATE_LIMIT_CALLS_PER_MINUTE = 10
-    
+
+    # Usage limits for the public web app (diagnostic journeys per hour)
+    JOURNEYS_PER_CLIENT_PER_HOUR = int(os.getenv("JOURNEYS_PER_CLIENT_PER_HOUR", "5"))
+    JOURNEYS_PER_INSTANCE_PER_HOUR = int(os.getenv("JOURNEYS_PER_INSTANCE_PER_HOUR", "60"))
+
     # Search Parameters
     PUBMED_MAX_RESULTS = 20
     CLINICAL_TRIALS_MAX_RESULTS = 10

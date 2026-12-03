@@ -21,7 +21,7 @@ NC='\033[0m' # No Color
 PROJECT_ID=${GCP_PROJECT_ID:-"rarepath"}  # Default to the project we just created
 REGION=${GCP_REGION:-"us-central1"}
 SERVICE_NAME="rarepath-ai"
-GEMINI_API_KEY=${GEMINI_API_KEY:-""}
+SECRET_NAME="gemini-api-key"
 
 # Step 1: Check prerequisites
 echo -e "${BLUE}📋 Step 1: Checking prerequisites...${NC}"
@@ -40,11 +40,6 @@ fi
 
 echo "Using project: $PROJECT_ID"
 
-if [ -z "$GEMINI_API_KEY" ]; then
-    echo -e "${YELLOW}⚠️  GEMINI_API_KEY not set in environment${NC}"
-    read -p "Enter your Gemini API Key: " GEMINI_API_KEY
-fi
-
 echo -e "${GREEN}✓ Prerequisites checked${NC}"
 echo ""
 
@@ -56,8 +51,31 @@ echo ""
 
 # Step 3: Enable required APIs
 echo -e "${BLUE}📋 Step 3: Enabling required APIs...${NC}"
-gcloud services enable run.googleapis.com cloudbuild.googleapis.com
+gcloud services enable run.googleapis.com cloudbuild.googleapis.com secretmanager.googleapis.com
 echo -e "${GREEN}✓ APIs enabled${NC}"
+echo ""
+
+# Step 3b: Store the Gemini API key in Secret Manager (never as a plain env var)
+echo -e "${BLUE}📋 Step 3b: Checking the Gemini API key secret...${NC}"
+if ! gcloud secrets describe "$SECRET_NAME" &> /dev/null; then
+    if [ -z "$GEMINI_API_KEY" ]; then
+        read -s -p "Enter your Gemini API Key (input hidden): " GEMINI_API_KEY
+        echo ""
+    fi
+    printf '%s' "$GEMINI_API_KEY" | gcloud secrets create "$SECRET_NAME" --replication-policy=automatic --data-file=-
+    unset GEMINI_API_KEY
+    echo -e "${GREEN}✓ Secret '$SECRET_NAME' created${NC}"
+else
+    echo -e "${GREEN}✓ Secret '$SECRET_NAME' already exists${NC}"
+    echo "  To rotate it: printf '%s' NEW_KEY | gcloud secrets versions add $SECRET_NAME --data-file=-"
+fi
+
+# Cloud Run's default runtime service account needs read access to the secret
+PROJECT_NUMBER=$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')
+gcloud secrets add-iam-policy-binding "$SECRET_NAME" \
+  --member="serviceAccount:${PROJECT_NUMBER}-compute@developer.gserviceaccount.com" \
+  --role="roles/secretmanager.secretAccessor" > /dev/null
+echo -e "${GREEN}✓ Cloud Run can read the secret${NC}"
 echo ""
 
 # Step 4: Build and deploy
@@ -65,16 +83,18 @@ echo -e "${BLUE}📋 Step 4: Deploying to Cloud Run...${NC}"
 echo "This may take 3-5 minutes..."
 echo ""
 
+# --clear-env-vars removes the plain-text GEMINI_API_KEY that older deployments set
 gcloud run deploy $SERVICE_NAME \
   --source . \
   --platform managed \
   --region $REGION \
   --allow-unauthenticated \
-  --set-env-vars GEMINI_API_KEY="$GEMINI_API_KEY" \
+  --clear-env-vars \
+  --set-secrets GEMINI_API_KEY="${SECRET_NAME}:latest" \
   --memory 2Gi \
   --cpu 2 \
   --timeout 300 \
-  --max-instances 10 \
+  --max-instances 3 \
   --min-instances 0
 
 echo ""

@@ -1,0 +1,67 @@
+"""
+Runs the real Streamlit script with streamlit.testing; only the diagnostic
+journey itself is replaced, so no network or API key is used.
+"""
+
+from pathlib import Path
+
+import pytest
+import streamlit as st
+from streamlit.testing.v1 import AppTest
+
+from agents.orchestrator import RarePathOrchestrator
+from config import Config
+
+APP = Path(__file__).resolve().parent.parent / "app_streamlit.py"
+SYMPTOMS = "Chronic joint pain, hypermobility and very stretchy skin for three years."
+
+
+@pytest.fixture
+def journeys(monkeypatch, tmp_path):
+    """Record (orchestrator, session_id) for every journey the app starts"""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(Config, "GEMINI_API_KEY", "test-key")
+    st.cache_resource.clear()  # fresh usage limiter per test
+
+    calls = []
+
+    async def fake_journey(self, patient_input, session_id="default", patient_location="United States"):
+        calls.append((self, session_id))
+        return {'executive_summary': f"Report for {session_id}", '_warnings': {}}
+
+    monkeypatch.setattr(RarePathOrchestrator, "run_diagnostic_journey", fake_journey)
+    yield calls
+    st.cache_resource.clear()
+
+
+def start_analysis(app: AppTest) -> AppTest:
+    app.run()
+    app.text_area[0].input(SYMPTOMS)
+    app.button[0].click()
+    return app.run()
+
+
+def new_session() -> AppTest:
+    return AppTest.from_file(str(APP), default_timeout=30)
+
+
+def test_each_session_gets_its_own_orchestrator_and_session_id(journeys):
+    first = start_analysis(new_session())
+    second = start_analysis(new_session())
+
+    assert not first.exception and not second.exception
+    (orch_a, id_a), (orch_b, id_b) = journeys
+    assert orch_a is not orch_b
+    assert id_a != id_b and "default" not in (id_a, id_b)
+    assert first.session_state.results['executive_summary'] == f"Report for {id_a}"
+
+
+def test_usage_limit_blocks_new_journeys(journeys, monkeypatch):
+    monkeypatch.setattr(Config, "JOURNEYS_PER_INSTANCE_PER_HOUR", 1)
+
+    start_analysis(new_session())
+    blocked = start_analysis(new_session())
+
+    assert len(journeys) == 1
+    assert any("Usage limit reached" in e.value for e in blocked.error)
+    assert blocked.session_state.results is None

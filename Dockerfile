@@ -31,6 +31,4 @@ CMD streamlit run app_streamlit.py \
     --server.port=8080 \
     --server.address=0.0.0.0 \
     --server.headless=true \
-    --browser.serverAddress="0.0.0.0" \
-    --server.enableCORS=false \
-    --server.enableXsrfProtection=false
+    --browser.serverAddress="0.0.0.0"

@@ -3,9 +3,14 @@ RarePath AI - Streamlit Web Interface
 A user-friendly web interface for the rare disease diagnostic assistant
 """
 
-import streamlit as st
-from config import Config
+import asyncio
 import time
+import uuid
+
+import streamlit as st
+
+from config import Config
+from utils.usage_limiter import UsageLimiter
 
 # Page configuration
 st.set_page_config(
@@ -69,32 +74,49 @@ if 'diagnosis_complete' not in st.session_state:
     st.session_state.diagnosis_complete = False
 if 'results' not in st.session_state:
     st.session_state.results = None
+if 'session_id' not in st.session_state:
+    st.session_state.session_id = str(uuid.uuid4())
 
 @st.cache_resource
-def get_orchestrator():
-    """Initialize and cache the orchestrator - runs only once for all sessions"""
-    from agents.orchestrator import RarePathOrchestrator
-    return RarePathOrchestrator(Config.GEMINI_API_KEY)
+def get_usage_limiter() -> UsageLimiter:
+    """Shared by all sessions of this server process"""
+    return UsageLimiter(
+        per_client=Config.JOURNEYS_PER_CLIENT_PER_HOUR,
+        global_limit=Config.JOURNEYS_PER_INSTANCE_PER_HOUR,
+    )
+
+def get_session_orchestrator():
+    """
+    One orchestrator per browser session. Its agents and memory hold the
+    patient's health data, so it must never be shared between users.
+    """
+    if 'orchestrator' not in st.session_state:
+        from agents.orchestrator import RarePathOrchestrator
+        st.session_state.orchestrator = RarePathOrchestrator(Config.GEMINI_API_KEY)
+    return st.session_state.orchestrator
+
+def client_key() -> str:
+    """
+    Identify the client for usage limits: the address the proxy appended last
+    to X-Forwarded-For (Cloud Run), else the socket address, else the session.
+    """
+    forwarded = st.context.headers.get("X-Forwarded-For", "")
+    if forwarded:
+        return forwarded.split(",")[-1].strip()
+    return st.context.ip_address or st.session_state.session_id
 
 def run_diagnosis(patient_input: str, location: str):
-    """Run the diagnostic journey asynchronously using cached orchestrator"""
-    import asyncio
-    
-    async def async_diagnosis():
-        # Use cached orchestrator instead of creating new one
-        orchestrator = get_orchestrator()
-        result = await orchestrator.run_diagnostic_journey(
-            patient_input=patient_input,
-            patient_location=location
-        )
-        return result
-    
-    # Run async function
+    """Run the diagnostic journey with this session's orchestrator"""
+    orchestrator = get_session_orchestrator()
     loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    result = loop.run_until_complete(async_diagnosis())
-    loop.close()
-    return result
+    try:
+        return loop.run_until_complete(orchestrator.run_diagnostic_journey(
+            patient_input=patient_input,
+            session_id=st.session_state.session_id,
+            patient_location=location,
+        ))
+    finally:
+        loop.close()
 
 # Main UI
 st.markdown('<h1 class="main-header">RarePath AI</h1>', unsafe_allow_html=True)
@@ -165,6 +187,8 @@ frequent headaches. My mother had similar symptoms."""
         if st.button("Start Diagnostic Analysis", type="primary"):
             if not patient_input or len(patient_input) < 20:
                 st.error("Please provide a more detailed description of your symptoms (at least 20 characters)")
+            elif (wait := get_usage_limiter().try_acquire(client_key())) is not None:
+                st.error(f"⏳ Usage limit reached. Please try again in about {max(1, round(wait / 60))} minutes.")
             else:
                 # Save input and trigger diagnosis
                 st.session_state.patient_input = patient_input
