@@ -1,8 +1,31 @@
-from google import genai
-from typing import Dict, List
 import json
-from utils.retry_utils import async_retry_with_backoff
-from config import Config
+import logging
+import re
+from typing import Awaitable, Dict, List, TypeVar
+
+from google import genai
+
+from utils.llm import generate_text
+
+logger = logging.getLogger(f"rarepath.{__name__}")
+
+T = TypeVar("T")
+
+DEFAULT_SUMMARY = "Patient presents with multiple chronic symptoms requiring specialist evaluation."
+DEFAULT_NEXT_STEPS = [
+    "Schedule appointment with primary care physician to discuss findings",
+    "Request referrals to recommended specialists",
+    "Keep detailed symptom diary including triggers and patterns",
+    "Gather all previous medical records and test results",
+    "Research patient advocacy groups for support"
+]
+DEFAULT_DOCTOR_QUESTIONS = [
+    "What tests can help confirm or rule out these conditions?",
+    "Should I see a specialist, and if so, what type?",
+    "Are there any treatments available for these conditions?",
+    "What symptoms should I monitor most closely?",
+    "Are there any lifestyle changes that could help?"
+]
 
 class HistoryCompilerAgent:
     """Agent that compiles comprehensive medical reports"""
@@ -30,11 +53,11 @@ class HistoryCompilerAgent:
             Comprehensive diagnostic report
         """
         
-        # Generate patient summary
-        patient_summary = await self._generate_patient_summary(symptoms)
-        
-        # Generate condition analysis
-        condition_analysis = await self._analyze_conditions(conditions, symptoms)
+        patient_summary = await self._with_fallback(
+            self._generate_patient_summary(symptoms), DEFAULT_SUMMARY, "summary")
+
+        condition_analysis = await self._with_fallback(
+            self._analyze_conditions(conditions, symptoms), conditions, "condition analysis")
         
         # Generate specialist recommendations
         specialist_recommendations = self._format_specialists(specialists)
@@ -42,8 +65,10 @@ class HistoryCompilerAgent:
         # Generate clinical trial summary
         trial_summary = self._format_trials(trials)
         
-        # Generate next steps
-        next_steps = await self._generate_next_steps(condition_analysis, symptoms)
+        next_steps = await self._with_fallback(
+            self._generate_next_steps(condition_analysis, symptoms), DEFAULT_NEXT_STEPS, "next steps")
+        questions = await self._with_fallback(
+            self._generate_doctor_questions(condition_analysis), DEFAULT_DOCTOR_QUESTIONS, "doctor questions")
         
         # Compile final report
         report = {
@@ -54,13 +79,21 @@ class HistoryCompilerAgent:
             'clinical_trials': trial_summary,
             'next_steps': next_steps,
             'timeline_visualization': self._create_timeline(symptoms),
-            'questions_for_doctor': await self._generate_doctor_questions(condition_analysis),
+            'questions_for_doctor': questions,
             'disclaimer': self._get_disclaimer()
         }
         
         return report
-    
-    @async_retry_with_backoff(max_retries=Config.MAX_RETRIES)
+
+    @staticmethod
+    async def _with_fallback(section: Awaitable[T], fallback: T, name: str) -> T:
+        """Use a fallback for one report section once Gemini retries are exhausted"""
+        try:
+            return await section
+        except Exception as e:
+            logger.warning("Report section '%s' failed, using fallback: %s", name, e)
+            return fallback
+
     async def _generate_patient_summary(self, symptoms: Dict) -> str:
         """Generate executive summary of patient case"""
         
@@ -73,16 +106,8 @@ Family History: {symptoms.get('family_history', '')}
 
 Write in clear, compassionate language suitable for both the patient and their doctors."""
 
-        try:
-            response = await self.client.aio.models.generate_content(
-                model=Config.MODEL_NAME,
-                contents=prompt
-            )
-            return response.text.strip()
-        except:
-            return "Patient presents with multiple chronic symptoms requiring specialist evaluation."
+        return (await generate_text(self.client, prompt)).strip()
     
-    @async_retry_with_backoff(max_retries=Config.MAX_RETRIES)
     async def _analyze_conditions(self, conditions: List[Dict], symptoms: Dict) -> List[Dict]:
         """Analyze and rank potential conditions"""
         
@@ -104,29 +129,16 @@ For each condition, provide:
 
 Return as JSON array of analyzed conditions."""
 
-        try:
-            response = await self.client.aio.models.generate_content(
-                model=Config.MODEL_NAME,
-                contents=analysis_prompt
-            )
-            
-            # Parse and return analyzed conditions
-            return self._parse_condition_analysis(response.text, conditions)
-            
-        except Exception as e:
-            print(f"Error analyzing conditions: {e}")
-            return conditions  # Return original if analysis fails
+        return self._parse_condition_analysis(await generate_text(self.client, analysis_prompt), conditions)
     
     def _parse_condition_analysis(self, response: str, original_conditions: List[Dict]) -> List[Dict]:
         """Parse condition analysis from LLM"""
-        import re
-        
-        try:
-            json_match = re.search(r'\[.*\]', response, re.DOTALL)
-            if json_match:
+        json_match = re.search(r'\[.*\]', response, re.DOTALL)
+        if json_match:
+            try:
                 return json.loads(json_match.group())
-        except:
-            pass
+            except json.JSONDecodeError:
+                pass
         
         return original_conditions
     
@@ -158,7 +170,6 @@ Return as JSON array of analyzed conditions."""
         
         return formatted
     
-    @async_retry_with_backoff(max_retries=Config.MAX_RETRIES)
     async def _generate_next_steps(self, conditions: List[Dict], symptoms: Dict) -> List[str]:
         """Generate actionable next steps for patient"""
         
@@ -175,33 +186,16 @@ Steps should be:
 
 Return as JSON array of strings."""
 
-        try:
-            response = await self.client.aio.models.generate_content(
-                model=Config.MODEL_NAME,
-                contents=prompt
-            )
-            
-            return self._parse_next_steps(response.text)
-            
-        except:
-            return [
-                "Schedule appointment with primary care physician to discuss findings",
-                "Request referrals to recommended specialists",
-                "Keep detailed symptom diary including triggers and patterns",
-                "Gather all previous medical records and test results",
-                "Research patient advocacy groups for support"
-            ]
+        return self._parse_next_steps(await generate_text(self.client, prompt))
     
     def _parse_next_steps(self, response: str) -> List[str]:
         """Parse next steps from LLM response"""
-        import re
-        
-        try:
-            json_match = re.search(r'\[.*\]', response, re.DOTALL)
-            if json_match:
+        json_match = re.search(r'\[.*\]', response, re.DOTALL)
+        if json_match:
+            try:
                 return json.loads(json_match.group())
-        except:
-            pass
+            except json.JSONDecodeError:
+                pass
         
         # Fallback: parse bullet points
         steps = []
@@ -226,7 +220,6 @@ Return as JSON array of strings."""
             }
         }
     
-    @async_retry_with_backoff(max_retries=Config.MAX_RETRIES)
     async def _generate_doctor_questions(self, conditions: List[Dict]) -> List[str]:
         """Generate questions for patient to ask their doctor"""
         
@@ -243,22 +236,7 @@ Questions should:
 
 Return as JSON array of strings."""
 
-        try:
-            response = await self.client.aio.models.generate_content(
-                model=Config.MODEL_NAME,
-                contents=prompt
-            )
-            
-            return self._parse_next_steps(response.text)  # Same parsing logic
-            
-        except:
-            return [
-                "What tests can help confirm or rule out these conditions?",
-                "Should I see a specialist, and if so, what type?",
-                "Are there any treatments available for these conditions?",
-                "What symptoms should I monitor most closely?",
-                "Are there any lifestyle changes that could help?"
-            ]
+        return self._parse_next_steps(await generate_text(self.client, prompt))
     
     def _get_disclaimer(self) -> str:
         """Get medical disclaimer"""

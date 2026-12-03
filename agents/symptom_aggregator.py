@@ -1,29 +1,25 @@
+import json
+import re
+from typing import Dict
+
 from google import genai
-from typing import Dict, List
-from utils.retry_utils import async_retry_with_backoff
-from config import Config
+
+from utils.llm import generate_text
+
 
 class SymptomAggregatorAgent:
     """Agent responsible for collecting and organizing patient symptoms"""
-    
+
     def __init__(self, client: genai.Client):
         self.client = client
-        self.conversation_history = []
-    
-    @async_retry_with_backoff(max_retries=Config.MAX_RETRIES)
+
     async def collect_symptoms(self, initial_input: str, session_id: str) -> Dict:
         """
-        Conduct structured interview to collect comprehensive symptom information
-        
-        Args:
-            initial_input: Patient's initial description
-            session_id: Session identifier for memory
-            
-        Returns:
-            Structured symptom profile
+        Extract a structured symptom profile from the patient's description.
+
+        Raises if Gemini fails after retries: without symptoms the journey cannot continue.
         """
-        
-        # Initial symptom extraction prompt
+
         prompt = f"""You are a compassionate medical assistant helping a patient describe their symptoms.
 
 Patient's initial description: "{initial_input}"
@@ -51,51 +47,18 @@ Create a structured JSON output with:
 
 Be empathetic and thorough."""
 
-        try:
-            response = await self.client.aio.models.generate_content(
-                model=Config.MODEL_NAME,
-                contents=prompt
-            )
-            
-            # Store in conversation history
-            self.conversation_history.append({
-                'role': 'user',
-                'content': initial_input
-            })
-            self.conversation_history.append({
-                'role': 'assistant',
-                'content': response.text
-            })
-            
-            # Parse response (in real implementation, ensure JSON parsing)
-            symptom_data = self._parse_symptom_response(response.text)
-            
-            return symptom_data
-            
-        except Exception as e:
-            print(f"Error in symptom collection: {e}")
-            return {
-                "primary_symptoms": [],
-                "timeline": "",
-                "severity": "",
-                "questions_to_ask": []
-            }
-    
+        response_text = await generate_text(self.client, prompt)
+        return self._parse_symptom_response(response_text)
+
     def _parse_symptom_response(self, response: str) -> Dict:
         """Parse LLM response into structured symptom data"""
-        import json
-        import re
-        
-        # Try to extract JSON from response
-        try:
-            # Look for JSON block
-            json_match = re.search(r'\{.*\}', response, re.DOTALL)
-            if json_match:
+        json_match = re.search(r'\{.*\}', response, re.DOTALL)
+        if json_match:
+            try:
                 return json.loads(json_match.group())
-        except:
-            pass
-        
-        # Fallback to basic structure
+            except json.JSONDecodeError:
+                pass
+
         return {
             "primary_symptoms": [],
             "timeline": "",

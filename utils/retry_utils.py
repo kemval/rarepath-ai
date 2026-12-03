@@ -9,7 +9,7 @@ import time
 from typing import Callable, Any
 import logging
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger(f"rarepath.{__name__}")
 
 
 class RetryConfig:

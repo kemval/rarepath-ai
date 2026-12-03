@@ -10,7 +10,21 @@ class RarePathLogger:
     def __init__(self, name: str = "rarepath"):
         self.logger = logging.getLogger(name)
         self.logger.setLevel(logging.INFO)
-        
+
+        # Handlers are attached once per process; later instances reuse them
+        if not self.logger.handlers:
+            self._add_handlers()
+
+        # Metrics storage
+        self.metrics = {
+            'agent_calls': {},
+            'api_calls': {},
+            'errors': [],
+            'response_times': []
+        }
+
+    def _add_handlers(self):
+        """Attach console and file handlers to the shared 'rarepath' logger"""
         # Console handler
         console_handler = logging.StreamHandler()
         console_handler.setLevel(logging.INFO)
@@ -28,14 +42,6 @@ class RarePathLogger:
         
         self.logger.addHandler(console_handler)
         self.logger.addHandler(file_handler)
-        
-        # Metrics storage
-        self.metrics = {
-            'agent_calls': {},
-            'api_calls': {},
-            'errors': [],
-            'response_times': []
-        }
     
     def log_agent_call(self, agent_name: str, action: str, data: Dict = None):
         """Log agent activity"""

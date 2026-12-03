@@ -85,6 +85,10 @@ cp .env.example .env
 streamlit run app_streamlit.py
 
 # The app will open at http://localhost:8501
+
+# Or use the command line
+python cli.py          # describe your own symptoms
+python cli.py --demo   # run the built-in example case
 ```
 
 ## 🌐 Deployment
@@ -96,14 +100,11 @@ See [DEPLOYMENT.md](DEPLOYMENT.md) for detailed deployment instructions includin
 
 ## 🧪 Testing
 
-Run the test suite:
+The test suite runs offline: Gemini, PubMed and ClinicalTrials.gov are replaced by fakes, so no API key or quota is needed.
 
 ```bash
-# Quick tests
-python tests/test_quick.py
-
-# Agent tests
-python tests/test_agents.py
+pip install -r requirements-dev.txt
+pytest
 ```
 
 ## 📊 Evaluation

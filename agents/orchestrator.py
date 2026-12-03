@@ -25,7 +25,7 @@ class RarePathOrchestrator:
         self.client = genai.Client(api_key=api_key)
         
         # Initialize tools
-        self.pubmed_tool = PubMedTool()
+        self.pubmed_tool = PubMedTool(api_key=Config.NCBI_API_KEY)
         self.trials_tool = ClinicalTrialsTool()
         
         # Initialize ALL agents
@@ -100,18 +100,17 @@ class RarePathOrchestrator:
                 return_exceptions=True
             )
             
-            literature_results = results[0] if not isinstance(results[0], Exception) else []
-            trial_results = results[1] if not isinstance(results[1], Exception) else []
-            
-            if isinstance(results[0], Exception):
-                print(f"⚠️  Literature search encountered an error: {type(results[0]).__name__}: {str(results[0][:200])}")
-                import traceback
-                traceback.print_exception(type(results[0]), results[0], results[0].__traceback__)
+            literature_results, trial_results = results
+
+            if isinstance(literature_results, Exception):
+                self.logger.log_error(literature_results, "literature_search")
+                print(f"⚠️  Literature search failed: {type(literature_results).__name__}: {str(literature_results)[:200]}")
+                literature_results = []
                 warnings['conditions_failed'] = True
-            if isinstance(results[1], Exception):
-                print(f"⚠️  Clinical trials search encountered an error: {type(results[1]).__name__}: {str(results[1])[:200]}")
-                import traceback
-                traceback.print_exception(type(results[1]), results[1], results[1].__traceback__)
+            if isinstance(trial_results, Exception):
+                self.logger.log_error(trial_results, "clinical_trials_search")
+                print(f"⚠️  Clinical trials search failed: {type(trial_results).__name__}: {str(trial_results)[:200]}")
+                trial_results = []
                 warnings['trials_failed'] = True
             
             # Store in memory
@@ -135,6 +134,7 @@ class RarePathOrchestrator:
                 )
                 print(f"✓ Found {len(specialists)} specialist recommendations")
             except Exception as e:
+                self.logger.log_error(e, "specialists_search")
                 print(f"⚠️  Specialist search failed: {str(e)[:100]}")
                 specialists = []
                 warnings['specialists_failed'] = True
@@ -148,6 +148,7 @@ class RarePathOrchestrator:
                 communities = await self.community_agent.find_communities(literature_results)
                 print(f"✓ Found {len(communities)} community resources")
             except Exception as e:
+                self.logger.log_error(e, "communities_search")
                 print(f"⚠️  Community search failed: {str(e)[:100]}")
                 communities = []
                 warnings['communities_failed'] = True

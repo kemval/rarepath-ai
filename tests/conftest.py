@@ -1,0 +1,98 @@
+"""
+Shared fixtures: a fake Gemini client and stubbed PubMed / ClinicalTrials tools,
+so the whole pipeline runs offline, fast and without spending API quota.
+"""
+
+import asyncio
+import json
+from types import SimpleNamespace
+
+import pytest
+
+# Each route is matched against the prompt text; the first match answers.
+ROUTES = {
+    "symptoms": ("Create a structured JSON output", json.dumps({
+        "primary_symptoms": ["joint hypermobility", "stretchy skin", "easy bruising"],
+        "timeline": "3 years, progressive",
+        "severity": "moderate",
+        "family_history": "mother had similar symptoms",
+        "questions_to_ask": ["Do you have dislocations?"],
+    })),
+    "queries": ("targeted PubMed search queries", '["hypermobility skin hyperextensibility", "bruising connective tissue"]'),
+    "articles": ("Analyze these medical research articles", json.dumps([
+        {"name": "Ehlers-Danlos Syndrome", "confidence": 0.85,
+         "matching_symptoms": ["joint hypermobility"], "diagnostic_tests": ["genetic testing"]},
+        {"condition": "Marfan Syndrome", "confidence_score": 0.4},
+    ])),
+    "specialty": ("Identify the types of medical specialists", '{"primary_specialty": "Geneticist"}'),
+    "specialists": ("Find medical specialists and treatment centers", "Genetics clinic at an academic medical center"),
+    "communities": ("Find patient support communities", "The Ehlers-Danlos Society - ehlers-danlos.com"),
+    "summary": ("Create a concise executive summary", "Patient with hypermobility and skin fragility."),
+    "analysis": ("Analyze these potential rare disease diagnoses", json.dumps([
+        {"name": "Ehlers-Danlos Syndrome", "confidence": "High"},
+    ])),
+    "next_steps": ("actionable next steps", '["See a geneticist"]'),
+    "questions": ("questions a patient should ask", '["Is genetic testing needed?"]'),
+}
+
+
+class FakeGemini:
+    """Stands in for genai.Client: client.aio.models.generate_content(...)"""
+
+    def __init__(self):
+        self.aio = SimpleNamespace(models=self)
+        self.calls = {name: 0 for name in ROUTES}
+        self.failures = {}
+
+    def fail(self, route: str, error: Exception, times: int = None, only_if: str = None):
+        """Raise `error` on a route: the first `times` calls (default: every call),
+        optionally only for prompts containing `only_if`"""
+        self.failures[route] = (error, times, only_if)
+
+    async def generate_content(self, model, contents, config=None):
+        route = next(name for name, (marker, _) in ROUTES.items() if marker in contents)
+        self.calls[route] += 1
+
+        if route in self.failures:
+            error, times, only_if = self.failures[route]
+            if (only_if is None or only_if in contents) and (times is None or self.calls[route] <= times):
+                raise error
+
+        return SimpleNamespace(text=ROUTES[route][1])
+
+
+PUBMED_ARTICLES = [
+    {"pmid": "1", "title": "Hypermobile EDS review", "abstract": "Joint hypermobility and skin findings.",
+     "authors": [], "year": "2023", "url": "https://pubmed.ncbi.nlm.nih.gov/1/"},
+]
+
+TRIALS = [
+    {"nct_id": "NCT00000001", "title": "EDS natural history", "description": "", "status": "RECRUITING",
+     "eligibility": "", "locations": ["Boston, Massachusetts, United States"],
+     "url": "https://clinicaltrials.gov/study/NCT00000001"},
+]
+
+
+@pytest.fixture(autouse=True)
+def no_sleep(monkeypatch):
+    """Skip rate-limit and retry back-off waits"""
+    async def instant(_seconds):
+        return None
+    monkeypatch.setattr(asyncio, "sleep", instant)
+
+
+@pytest.fixture
+def gemini():
+    return FakeGemini()
+
+
+@pytest.fixture
+def orchestrator(gemini, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)  # rarepath.log is written to the working directory
+    from agents import orchestrator as orchestrator_module
+
+    monkeypatch.setattr(orchestrator_module.genai, "Client", lambda api_key: gemini)
+    orch = orchestrator_module.RarePathOrchestrator("test-key")
+    monkeypatch.setattr(orch.pubmed_tool, "search", lambda query, max_results=20: list(PUBMED_ARTICLES))
+    monkeypatch.setattr(orch.trials_tool, "search", lambda condition, max_results=10: list(TRIALS))
+    return orch

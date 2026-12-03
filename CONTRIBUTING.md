@@ -40,8 +40,8 @@ We welcome feature suggestions! Please open an issue with:
 
 4. **Test your changes**
    ```bash
-   python tests/test_quick.py
-   python tests/test_agents.py
+   pip install -r requirements-dev.txt
+   pytest
    ```
 
 5. **Commit your changes**
