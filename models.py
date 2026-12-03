@@ -163,16 +163,22 @@ class Report(BaseModel):
                 lines.append(f"- **Supporting articles:** {links}")
 
         lines += ["", "## Clinical trials", ""]
+        if self.warnings.trials_failed:
+            lines.append("_The clinical trials search failed; this list may be incomplete._\n")
         if self.clinical_trials and not self.trials_near_location:
             lines.append("_No recruiting trials were found near you; these are in other locations._\n")
         lines += [f"- [{t.title}]({t.url}) ({t.nct_id}, {t.status})" for t in self.clinical_trials]
 
         sections = (
-            ("Specialists", [(s.condition, s.recommendations, s.sources) for s in self.specialist_recommendations]),
-            ("Patient communities", [(c.condition, c.resources, c.sources) for c in self.community_resources]),
+            ("Specialists", self.warnings.specialists_failed,
+             [(s.condition, s.recommendations, s.sources) for s in self.specialist_recommendations]),
+            ("Patient communities", self.warnings.communities_failed,
+             [(c.condition, c.resources, c.sources) for c in self.community_resources]),
         )
-        for title, entries in sections:
+        for title, failed, entries in sections:
             lines += ["", f"## {title}"]
+            if failed:
+                lines += ["", f"_The {title.lower()} search failed; this section may be incomplete._"]
             for condition, text, sources in entries:
                 lines += ["", f"### {condition}", "", text]
                 if sources:

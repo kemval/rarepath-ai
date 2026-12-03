@@ -79,3 +79,17 @@ async def test_cli_asks_follow_up_questions_and_saves_markdown(monkeypatch, tmp_
     assert patient_input == "My joints hurt a lot\n\nFollow-up answers:\nQ: Since when?\nA: Three years"
     assert symptoms is None and location == "Madrid"
     assert (tmp_path / "report.md").read_text().startswith("# RarePath AI report")
+
+
+def test_markdown_flags_failed_sections():
+    report = Report(
+        executive_summary="", symptom_profile=SymptomProfile(primary_symptoms=[]), potential_diagnoses=[],
+        specialist_recommendations=[], clinical_trials=[], next_steps=[], questions_for_doctor=[],
+        warnings=SearchWarnings(trials_failed=True, specialists_failed=True, communities_failed=True),
+    )
+
+    md = report.to_markdown()
+
+    assert "_The clinical trials search failed" in md
+    assert "_The specialists search failed" in md
+    assert "_The patient communities search failed" in md

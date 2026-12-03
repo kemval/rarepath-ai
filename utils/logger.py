@@ -66,7 +66,9 @@ class RarePathLogger:
     
     def log_error(self, error: Exception, context: str = ""):
         """Log errors"""
-        self.logger.error(f"Error in {context}: {str(error)}", exc_info=True)
+        self.logger.error(f"Error in {context}: {str(error)}")
+        # Traceback only in the log file (DEBUG), so handled failures don't flood the console
+        self.logger.debug(f"Traceback for {context}", exc_info=error)
         self.metrics['errors'].append({
             'timestamp': datetime.now().isoformat(),
             'context': context,
