@@ -42,7 +42,7 @@ RarePath AI is an agentic system that:
 - **PubMed/NCBI E-utilities**: Medical literature search
 - **ClinicalTrials.gov API**: Trial matching
 - **Google Search**: Specialist and community finding
-- **Gemini 2.0**: LLM powering all agents
+- **Gemini** (`gemini-3.8-flash` by default, set `GEMINI_MODEL` to change it): LLM powering all agents, with structured JSON output
 
 ### Key Features
 ✅ Multi-agent coordination (sequential, parallel, loop)
@@ -178,7 +178,7 @@ MIT License - See [LICENSE](LICENSE) file for details.
 ## 🙏 Acknowledgments
 
 Built with:
-- [Google Gemini 2.0](https://deepmind.google/technologies/gemini/)
+- [Google Gemini](https://deepmind.google/technologies/gemini/)
 - [Streamlit](https://streamlit.io)
 - [PubMed E-utilities](https://www.ncbi.nlm.nih.gov/books/NBK25501/)
 - [ClinicalTrials.gov API](https://clinicaltrials.gov/api/gui)

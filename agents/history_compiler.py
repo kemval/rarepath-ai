@@ -1,11 +1,18 @@
-import json
 import logging
-import re
-from typing import Awaitable, Dict, List, TypeVar
+from typing import Awaitable, List, TypeVar
 
 from google import genai
 
-from utils.llm import generate_text
+from models import (
+    ClinicalTrial,
+    Condition,
+    ConditionList,
+    Report,
+    SpecialistRecommendation,
+    SymptomProfile,
+    TextList,
+)
+from utils.llm import generate_structured, generate_text
 
 logger = logging.getLogger(f"rarepath.{__name__}")
 
@@ -27,63 +34,42 @@ DEFAULT_DOCTOR_QUESTIONS = [
     "Are there any lifestyle changes that could help?"
 ]
 
+
 class HistoryCompilerAgent:
     """Agent that compiles comprehensive medical reports"""
-    
+
     def __init__(self, client: genai.Client):
         self.client = client
-    
+
     async def compile_report(
         self,
-        symptoms: Dict,
-        conditions: List[Dict],
-        specialists: List[Dict],
-        trials: List[Dict]
-    ) -> Dict:
+        symptoms: SymptomProfile,
+        conditions: List[Condition],
+        specialists: List[SpecialistRecommendation],
+        trials: List[ClinicalTrial]
+    ) -> Report:
         """
-        Compile all findings into a comprehensive report
-        
-        Args:
-            symptoms: Patient symptom data
-            conditions: Potential diagnoses from literature
-            specialists: Specialist recommendations
-            trials: Clinical trial matches
-            
-        Returns:
-            Comprehensive diagnostic report
+        Compile all findings into a report. Each generated section falls back to
+        a safe default if Gemini fails after retries, so a report is always produced.
         """
-        
         patient_summary = await self._with_fallback(
             self._generate_patient_summary(symptoms), DEFAULT_SUMMARY, "summary")
-
         condition_analysis = await self._with_fallback(
             self._analyze_conditions(conditions, symptoms), conditions, "condition analysis")
-        
-        # Generate specialist recommendations
-        specialist_recommendations = self._format_specialists(specialists)
-        
-        # Generate clinical trial summary
-        trial_summary = self._format_trials(trials)
-        
         next_steps = await self._with_fallback(
             self._generate_next_steps(condition_analysis, symptoms), DEFAULT_NEXT_STEPS, "next steps")
         questions = await self._with_fallback(
             self._generate_doctor_questions(condition_analysis), DEFAULT_DOCTOR_QUESTIONS, "doctor questions")
-        
-        # Compile final report
-        report = {
-            'executive_summary': patient_summary,
-            'symptom_profile': symptoms,
-            'potential_diagnoses': condition_analysis,
-            'specialist_recommendations': specialist_recommendations,
-            'clinical_trials': trial_summary,
-            'next_steps': next_steps,
-            'timeline_visualization': self._create_timeline(symptoms),
-            'questions_for_doctor': questions,
-            'disclaimer': self._get_disclaimer()
-        }
-        
-        return report
+
+        return Report(
+            executive_summary=patient_summary,
+            symptom_profile=symptoms,
+            potential_diagnoses=condition_analysis,
+            specialist_recommendations=specialists,
+            clinical_trials=trials[:5],
+            next_steps=next_steps,
+            questions_for_doctor=questions,
+        )
 
     @staticmethod
     async def _with_fallback(section: Awaitable[T], fallback: T, name: str) -> T:
@@ -94,152 +80,65 @@ class HistoryCompilerAgent:
             logger.warning("Report section '%s' failed, using fallback: %s", name, e)
             return fallback
 
-    async def _generate_patient_summary(self, symptoms: Dict) -> str:
+    async def _generate_patient_summary(self, symptoms: SymptomProfile) -> str:
         """Generate executive summary of patient case"""
-        
         prompt = f"""Create a concise executive summary (2-3 sentences) of this patient's case:
 
-Primary Symptoms: {symptoms.get('primary_symptoms', [])}
-Timeline: {symptoms.get('timeline', '')}
-Severity: {symptoms.get('severity', '')}
-Family History: {symptoms.get('family_history', '')}
+Primary Symptoms: {symptoms.primary_symptoms}
+Timeline: {symptoms.timeline}
+Severity: {symptoms.severity}
+Family History: {symptoms.family_history}
 
 Write in clear, compassionate language suitable for both the patient and their doctors."""
 
         return (await generate_text(self.client, prompt)).strip()
-    
-    async def _analyze_conditions(self, conditions: List[Dict], symptoms: Dict) -> List[Dict]:
-        """Analyze and rank potential conditions"""
-        
+
+    async def _analyze_conditions(self, conditions: List[Condition], symptoms: SymptomProfile) -> List[Condition]:
+        """Re-rank the candidate conditions and explain each one"""
         if not conditions:
             return []
-        
+
+        candidates = ConditionList(conditions=conditions[:5]).model_dump_json(indent=2)
         analysis_prompt = f"""Analyze these potential rare disease diagnoses in the context of the patient's symptoms.
 
-Patient Symptoms: {symptoms.get('primary_symptoms', [])}
+Patient Symptoms: {symptoms.primary_symptoms}
 
 Potential Conditions:
-{json.dumps(conditions[:5], indent=2)}
+{candidates}
 
-For each condition, provide:
-1. Why this diagnosis fits the patient's presentation
-2. Key diagnostic tests needed to confirm/rule out
-3. Confidence level (High/Medium/Low)
-4. What additional symptoms would increase confidence
+Return the same conditions, keeping their names, ordered from most to least likely. For each:
+1. Explain why the diagnosis fits the patient's presentation
+2. List the key diagnostic tests needed to confirm or rule it out
+3. Give a confidence score from 0.0 to 1.0
+4. List additional symptoms that would increase confidence"""
 
-Return as JSON array of analyzed conditions."""
+        analyzed = (await generate_structured(self.client, analysis_prompt, ConditionList)).conditions
+        return analyzed or conditions
 
-        return self._parse_condition_analysis(await generate_text(self.client, analysis_prompt), conditions)
-    
-    def _parse_condition_analysis(self, response: str, original_conditions: List[Dict]) -> List[Dict]:
-        """Parse condition analysis from LLM"""
-        json_match = re.search(r'\[.*\]', response, re.DOTALL)
-        if json_match:
-            try:
-                return json.loads(json_match.group())
-            except json.JSONDecodeError:
-                pass
-        
-        return original_conditions
-    
-    def _format_specialists(self, specialists: List[Dict]) -> List[Dict]:
-        """Format specialist recommendations"""
-        formatted = []
-        
-        for spec in specialists:
-            formatted.append({
-                'condition': spec.get('condition', ''),
-                'recommendations': spec.get('search_results', ''),
-                'priority': 'High' if 'academic' in spec.get('search_results', '').lower() else 'Medium'
-            })
-        
-        return formatted
-    
-    def _format_trials(self, trials: List[Dict]) -> List[Dict]:
-        """Format clinical trial information"""
-        formatted = []
-        
-        for trial in trials[:5]:  # Top 5 trials
-            formatted.append({
-                'title': trial.get('title', ''),
-                'nct_id': trial.get('nct_id', ''),
-                'status': trial.get('status', ''),
-                'url': trial.get('url', ''),
-                'locations': trial.get('locations', [])[:3]  # Top 3 locations
-            })
-        
-        return formatted
-    
-    async def _generate_next_steps(self, conditions: List[Dict], symptoms: Dict) -> List[str]:
+    async def _generate_next_steps(self, conditions: List[Condition], symptoms: SymptomProfile) -> List[str]:
         """Generate actionable next steps for patient"""
-        
         prompt = f"""Based on these potential diagnoses and symptoms, generate 5-7 actionable next steps for the patient.
 
-Potential Diagnoses: {[c.get('name', '') for c in conditions[:3]]}
-Symptoms: {symptoms.get('primary_symptoms', [])}
+Potential Diagnoses: {[c.name for c in conditions[:3]]}
+Symptoms: {symptoms.primary_symptoms}
 
 Steps should be:
 - Specific and actionable
 - Prioritized by urgency
 - Practical for a patient to accomplish
-- Include both medical and self-care actions
+- Include both medical and self-care actions"""
 
-Return as JSON array of strings."""
+        return (await generate_structured(self.client, prompt, TextList)).items
 
-        return self._parse_next_steps(await generate_text(self.client, prompt))
-    
-    def _parse_next_steps(self, response: str) -> List[str]:
-        """Parse next steps from LLM response"""
-        json_match = re.search(r'\[.*\]', response, re.DOTALL)
-        if json_match:
-            try:
-                return json.loads(json_match.group())
-            except json.JSONDecodeError:
-                pass
-        
-        # Fallback: parse bullet points
-        steps = []
-        for line in response.split('\n'):
-            line = line.strip()
-            if line and (line.startswith('-') or line.startswith('•') or line[0].isdigit()):
-                steps.append(line.lstrip('-•0123456789. '))
-        
-        return steps if steps else ["Consult with your healthcare provider"]
-    
-    def _create_timeline(self, symptoms: Dict) -> Dict:
-        """Create a visual timeline of symptom progression"""
-        return {
-            'type': 'timeline',
-            'data': {
-                'timeline_description': symptoms.get('timeline', ''),
-                'key_milestones': [
-                    'Symptom onset',
-                    'Symptom progression',
-                    'Current status'
-                ]
-            }
-        }
-    
-    async def _generate_doctor_questions(self, conditions: List[Dict]) -> List[str]:
+    async def _generate_doctor_questions(self, conditions: List[Condition]) -> List[str]:
         """Generate questions for patient to ask their doctor"""
-        
-        condition_names = [c.get('name', '') for c in conditions[:3]]
-        
         prompt = f"""Generate 5 important questions a patient should ask their doctor about these potential diagnoses:
-{', '.join(condition_names)}
+{', '.join(c.name for c in conditions[:3])}
 
 Questions should:
 - Help confirm or rule out diagnoses
 - Address treatment options
 - Clarify next diagnostic steps
-- Be clear and direct
+- Be clear and direct"""
 
-Return as JSON array of strings."""
-
-        return self._parse_next_steps(await generate_text(self.client, prompt))
-    
-    def _get_disclaimer(self) -> str:
-        """Get medical disclaimer"""
-        return """IMPORTANT DISCLAIMER: This report is generated by an AI system for informational purposes only. 
-It is NOT a medical diagnosis and should NOT replace professional medical advice. 
-Always consult with qualified healthcare providers before making any medical decisions."""
+        return (await generate_structured(self.client, prompt, TextList)).items

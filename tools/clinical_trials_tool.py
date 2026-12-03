@@ -2,13 +2,15 @@ from typing import Dict, List
 
 import requests
 
+from models import ClinicalTrial
+
 
 class ClinicalTrialsTool:
     """Tool for searching ClinicalTrials.gov"""
 
     BASE_URL = "https://clinicaltrials.gov/api/v2/studies"
 
-    def search(self, condition: str, max_results: int = 10) -> List[Dict]:
+    def search(self, condition: str, max_results: int = 10) -> List[ClinicalTrial]:
         """
         Search for recruiting clinical trials matching a condition
 
@@ -17,7 +19,7 @@ class ClinicalTrialsTool:
             max_results: Maximum number of trials to return
 
         Returns:
-            List of trial dictionaries
+            Recruiting trials
 
         Raises:
             requests.RequestException: if ClinicalTrials.gov cannot be reached or returns an error
@@ -38,15 +40,15 @@ class ClinicalTrialsTool:
             identification = protocol.get('identificationModule', {})
             nct_id = identification.get('nctId', '')
 
-            trials.append({
-                'nct_id': nct_id,
-                'title': identification.get('briefTitle', ''),
-                'description': protocol.get('descriptionModule', {}).get('briefSummary', ''),
-                'status': protocol.get('statusModule', {}).get('overallStatus', ''),
-                'eligibility': protocol.get('eligibilityModule', {}).get('eligibilityCriteria', ''),
-                'locations': self._extract_locations(protocol.get('contactsLocationsModule', {})),
-                'url': f"https://clinicaltrials.gov/study/{nct_id}"
-            })
+            trials.append(ClinicalTrial(
+                nct_id=nct_id,
+                title=identification.get('briefTitle', ''),
+                description=protocol.get('descriptionModule', {}).get('briefSummary', ''),
+                status=protocol.get('statusModule', {}).get('overallStatus', ''),
+                eligibility=protocol.get('eligibilityModule', {}).get('eligibilityCriteria', ''),
+                locations=self._extract_locations(protocol.get('contactsLocationsModule', {})),
+                url=f"https://clinicaltrials.gov/study/{nct_id}",
+            ))
 
         return trials
 

@@ -11,6 +11,7 @@ from streamlit.testing.v1 import AppTest
 
 from agents.orchestrator import RarePathOrchestrator
 from config import Config
+from models import Report, SymptomProfile
 
 APP = Path(__file__).resolve().parent.parent / "app_streamlit.py"
 SYMPTOMS = "Chronic joint pain, hypermobility and very stretchy skin for three years."
@@ -27,7 +28,12 @@ def journeys(monkeypatch, tmp_path):
 
     async def fake_journey(self, patient_input, session_id="default", patient_location="United States"):
         calls.append((self, session_id))
-        return {'executive_summary': f"Report for {session_id}", '_warnings': {}}
+        return Report(
+            executive_summary=f"Report for {session_id}",
+            symptom_profile=SymptomProfile(primary_symptoms=["joint pain"]),
+            potential_diagnoses=[], specialist_recommendations=[], clinical_trials=[],
+            next_steps=["See a geneticist"], questions_for_doctor=[],
+        )
 
     monkeypatch.setattr(RarePathOrchestrator, "run_diagnostic_journey", fake_journey)
     yield calls
@@ -53,7 +59,8 @@ def test_each_session_gets_its_own_orchestrator_and_session_id(journeys):
     (orch_a, id_a), (orch_b, id_b) = journeys
     assert orch_a is not orch_b
     assert id_a != id_b and "default" not in (id_a, id_b)
-    assert first.session_state.results['executive_summary'] == f"Report for {id_a}"
+    assert first.session_state.results.executive_summary == f"Report for {id_a}"
+    assert any(f"Report for {id_a}" in i.value for i in first.info)  # report rendered
 
 
 def test_usage_limit_blocks_new_journeys(journeys, monkeypatch):

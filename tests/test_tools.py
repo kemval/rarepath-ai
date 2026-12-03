@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import pytest
 import requests
 
+from models import Article
 from tools.clinical_trials_tool import ClinicalTrialsTool
 from tools.pubmed_tool import PubMedTool
 
@@ -32,14 +33,14 @@ def fake_response(status=200, json_data=None, text=""):
 def test_pubmed_parses_titles_and_abstracts_with_inline_markup():
     article, = PubMedTool()._parse_pubmed_xml(PUBMED_XML)
 
-    assert article == {
-        'pmid': "12345",
-        'title': "Vascular COL3A1 variants",
-        'abstract': "Patients with 2 findings.",
-        'authors': ["Jane Doe"],
-        'year': "2024",
-        'url': "https://pubmed.ncbi.nlm.nih.gov/12345/",
-    }
+    assert article == Article(
+        pmid="12345",
+        title="Vascular COL3A1 variants",
+        abstract="Patients with 2 findings.",
+        authors=["Jane Doe"],
+        year="2024",
+        url="https://pubmed.ncbi.nlm.nih.gov/12345/",
+    )
 
 
 def test_pubmed_search_fetches_ids_then_articles(monkeypatch):
@@ -56,7 +57,7 @@ def test_pubmed_search_fetches_ids_then_articles(monkeypatch):
 
     articles = PubMedTool(api_key="k").search("hypermobility")
 
-    assert [a['pmid'] for a in articles] == ["12345"]
+    assert [a.pmid for a in articles] == ["12345"]
     assert all(p['api_key'] == "k" for p in sent)
 
 
@@ -80,10 +81,10 @@ def test_clinical_trials_parses_studies(monkeypatch):
 
     trial, = ClinicalTrialsTool().search("Ehlers-Danlos Syndrome")
 
-    assert trial['nct_id'] == "NCT01"
-    assert trial['status'] == "RECRUITING"
-    assert trial['locations'] == ["Boston, Massachusetts, United States", "Madrid, Spain"]
-    assert trial['url'] == "https://clinicaltrials.gov/study/NCT01"
+    assert trial.nct_id == "NCT01"
+    assert trial.status == "RECRUITING"
+    assert trial.locations == ["Boston, Massachusetts, United States", "Madrid, Spain"]
+    assert trial.url == "https://clinicaltrials.gov/study/NCT01"
 
 
 def test_clinical_trials_http_error_is_raised(monkeypatch):

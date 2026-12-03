@@ -59,13 +59,6 @@ st.markdown("""
         margin: 1rem 0;
         border-left: 4px solid #28a745;
     }
-    .warning-box {
-        background-color: #fff3cd;
-        padding: 1rem;
-        border-radius: 8px;
-        border-left: 4px solid #ffc107;
-        margin: 1rem 0;
-    }
 </style>
 """, unsafe_allow_html=True)
 
@@ -246,140 +239,98 @@ else:
                 st.stop()
     
     # Display results
-    if st.session_state.results:
-        results = st.session_state.results
-        
+    report = st.session_state.results
+    if report:
+        warnings = report.warnings
+
         st.markdown("---")
         st.markdown("## Diagnostic Report")
-        
-        # Executive Summary
-        if results.get('executive_summary'):
+
+        if report.executive_summary:
             st.markdown("### Executive Summary")
-            st.info(results['executive_summary'])
-        
-        # Potential Conditions
+            st.info(report.executive_summary)
+
         st.markdown("### Potential Conditions")
-        conditions = results.get('potential_diagnoses', results.get('potential_conditions', []))
-        
-        # Check if conditions were fetched but empty due to API error
-        if results.get('_warnings', {}).get('conditions_failed'):
-            st.warning("⚠️ Condition analysis incomplete due to API rate limits. Please wait 60 seconds and try again.")
-        
-        if conditions and len(conditions) > 0:
-            for i, condition in enumerate(conditions[:5], 1):
-                with st.expander(f"{i}. {condition.get('name', 'Condition ' + str(i))}", expanded=(i==1)):
-                    if condition.get('confidence'):
-                        # Handle both string and numeric confidence values
-                        confidence = condition.get('confidence', 'N/A')
-                        if isinstance(confidence, (int, float)):
-                            st.metric("Confidence", f"{confidence:.0%}")
-                        else:
-                            st.metric("Confidence", str(confidence))
-                    if condition.get('matching_symptoms'):
+        if warnings.conditions_failed:
+            st.warning("⚠️ The literature search failed, so this list is incomplete. Please wait a minute and try again.")
+        if report.potential_diagnoses:
+            for i, condition in enumerate(report.potential_diagnoses[:5], 1):
+                with st.expander(f"{i}. {condition.name}", expanded=(i == 1)):
+                    st.metric("Confidence", f"{condition.confidence:.0%}")
+                    if condition.rationale:
+                        st.markdown(condition.rationale)
+                    if condition.matching_symptoms:
                         st.markdown("**Matching Symptoms:**")
-                        for symptom in condition['matching_symptoms']:
+                        for symptom in condition.matching_symptoms:
                             st.markdown(f"- {symptom}")
-                    if condition.get('diagnostic_tests'):
+                    if condition.diagnostic_tests:
                         st.markdown("**Recommended Tests:**")
-                        for test in condition['diagnostic_tests']:
+                        for test in condition.diagnostic_tests:
                             st.markdown(f"- {test}")
+                    if condition.additional_symptoms_to_check:
+                        st.markdown("**Symptoms worth checking:**")
+                        for symptom in condition.additional_symptoms_to_check:
+                            st.markdown(f"- {symptom}")
         else:
             st.info("No specific conditions identified. Please consult with a healthcare provider for further evaluation.")
-        
-        # Clinical Trials
+
         st.markdown("### Relevant Clinical Trials")
-        trials = results.get('clinical_trials', [])
-        
-        # Check if trials search failed
-        if results.get('_warnings', {}).get('trials_failed'):
-            st.warning("⚠️ Clinical trials search unavailable due to API limits. Try again later.")
-        
-        if trials and len(trials) > 0:
-            for i, trial in enumerate(trials[:5], 1):
-                with st.expander(f"Trial {i}: {trial.get('title', 'Clinical Trial')}"):
+        if warnings.trials_failed:
+            st.warning("⚠️ The clinical trials search failed. Please try again later.")
+        if report.clinical_trials:
+            for i, trial in enumerate(report.clinical_trials[:5], 1):
+                with st.expander(f"Trial {i}: {trial.title or 'Clinical Trial'}"):
                     col1, col2 = st.columns(2)
                     with col1:
-                        if trial.get('status'):
-                            st.markdown(f"**Status:** {trial['status']}")
-                        if trial.get('nct_id'):
-                            st.markdown(f"**ID:** {trial['nct_id']}")
+                        if trial.status:
+                            st.markdown(f"**Status:** {trial.status}")
+                        if trial.nct_id:
+                            st.markdown(f"**ID:** {trial.nct_id}")
                     with col2:
-                        if trial.get('url'):
-                            st.markdown(f"[View on ClinicalTrials.gov]({trial['url']})")
-                    if trial.get('locations'):
+                        if trial.url:
+                            st.markdown(f"[View on ClinicalTrials.gov]({trial.url})")
+                    if trial.locations:
                         st.markdown("**Locations:**")
-                        for loc in trial['locations'][:3]:
+                        for loc in trial.locations[:3]:
                             st.markdown(f"- {loc}")
         else:
             st.info("No clinical trials found matching your symptoms.")
-        
-        # Specialist Recommendations
+
         st.markdown("### Specialist Recommendations")
-        specialists = results.get('specialist_recommendations', [])
-        
-        # Check if specialist search failed
-        if results.get('_warnings', {}).get('specialists_failed'):
-            st.warning("⚠️ Specialist search temporarily unavailable. Please try again in a moment.")
-        
-        if specialists and len(specialists) > 0:
-            for spec in specialists[:3]:
-                st.markdown(f"**{spec.get('condition', 'Condition')}**")
-                st.markdown(spec.get('recommendations', 'No specific recommendations available.'))
+        if warnings.specialists_failed:
+            st.warning("⚠️ The specialist search failed. Please try again in a moment.")
+        if report.specialist_recommendations:
+            for spec in report.specialist_recommendations[:3]:
+                st.markdown(f"**{spec.condition}**")
+                st.markdown(spec.recommendations)
                 st.markdown("---")
         else:
             st.info("General recommendation: Consult with your primary care physician for specialist referrals.")
-        
-        # Community Resources
+
         st.markdown("### Community Resources")
-        
-        # Check if community search failed
-        if results.get('_warnings', {}).get('communities_failed'):
-            st.warning("⚠️ Community resources unavailable due to API rate limits.")
-        elif results.get('community_resources'):
-            communities = results['community_resources']
-            for community in communities[:3]:
-                with st.expander(f"Resources for {community.get('condition', 'Condition')}"):
-                    st.markdown(community.get('resources', 'No resources available.'))
-        else:
+        if warnings.communities_failed:
+            st.warning("⚠️ The community resources search failed. Please try again later.")
+        if report.community_resources:
+            for community in report.community_resources[:3]:
+                with st.expander(f"Resources for {community.condition}"):
+                    st.markdown(community.resources)
+        elif not warnings.communities_failed:
             st.info("No community resources found for the identified conditions.")
-        
-        # Next Steps
+
         st.markdown("### Recommended Next Steps")
-        next_steps = results.get('next_steps', [])
-        
-        if next_steps:
-            for step in next_steps:
-                # Check if step already starts with a number (e.g., "1. ", "2. ")
-                step_stripped = step.strip()
-                if step_stripped and step_stripped[0].isdigit() and '. ' in step_stripped[:4]:
-                    # Already has number identifier, don't add bullet point
-                    st.markdown(step)
-                else:
-                    # Add bullet point for non-numbered steps
-                    st.markdown(f"- {step}")
-        else:
-            st.markdown("""
-            - Schedule appointment with primary care physician to discuss findings
-            - Request referrals to recommended specialists
-            - Keep detailed symptom diary
-            - Gather all previous medical records
-            """)
-        
-        # Questions for Doctor
-        if results.get('questions_for_doctor'):
+        for step in report.next_steps:
+            step = step.strip()
+            # Keep the model's own numbering ("1. ...") instead of adding a bullet
+            st.markdown(step if step[:1].isdigit() and '. ' in step[:4] else f"- {step}")
+
+        if report.questions_for_doctor:
             st.markdown("### Questions to Ask Your Doctor")
-            for question in results['questions_for_doctor']:
+            for question in report.questions_for_doctor:
                 st.markdown(f"- {question}")
-        
-        # Disclaimer
+
         st.markdown("---")
-        st.markdown('<div class="warning-box">', unsafe_allow_html=True)
-        st.warning(results.get('disclaimer', 
-            "⚠️ IMPORTANT: This report is generated by an AI system for informational purposes only. "
-            "It is NOT a medical diagnosis and should NOT replace professional medical advice. "
-            "Always consult with qualified healthcare providers before making any medical decisions."))
-        st.markdown('</div>', unsafe_allow_html=True)
-        
+        st.warning(f"⚠️ {report.disclaimer}")
+
         # Reset button
         st.markdown("---")
         col1, col2, col3 = st.columns([1, 2, 1])

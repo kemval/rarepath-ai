@@ -9,30 +9,34 @@ from types import SimpleNamespace
 
 import pytest
 
+from models import Article, ClinicalTrial
+
 # Each route is matched against the prompt text; the first match answers.
 ROUTES = {
-    "symptoms": ("Create a structured JSON output", json.dumps({
+    "symptoms": ("Extract every symptom mentioned", json.dumps({
         "primary_symptoms": ["joint hypermobility", "stretchy skin", "easy bruising"],
         "timeline": "3 years, progressive",
         "severity": "moderate",
         "family_history": "mother had similar symptoms",
         "questions_to_ask": ["Do you have dislocations?"],
     })),
-    "queries": ("targeted PubMed search queries", '["hypermobility skin hyperextensibility", "bruising connective tissue"]'),
-    "articles": ("Analyze these medical research articles", json.dumps([
+    "queries": ("targeted PubMed search queries", json.dumps({
+        "queries": ["hypermobility skin hyperextensibility", "bruising connective tissue"],
+    })),
+    "articles": ("Analyze these medical research articles", json.dumps({"conditions": [
         {"name": "Ehlers-Danlos Syndrome", "confidence": 0.85,
          "matching_symptoms": ["joint hypermobility"], "diagnostic_tests": ["genetic testing"]},
-        {"condition": "Marfan Syndrome", "confidence_score": 0.4},
-    ])),
+        {"name": "Marfan Syndrome", "confidence": 0.4},
+    ]})),
     "specialty": ("Identify the types of medical specialists", '{"primary_specialty": "Geneticist"}'),
     "specialists": ("Find medical specialists and treatment centers", "Genetics clinic at an academic medical center"),
     "communities": ("Find patient support communities", "The Ehlers-Danlos Society - ehlers-danlos.com"),
     "summary": ("Create a concise executive summary", "Patient with hypermobility and skin fragility."),
-    "analysis": ("Analyze these potential rare disease diagnoses", json.dumps([
-        {"name": "Ehlers-Danlos Syndrome", "confidence": "High"},
-    ])),
-    "next_steps": ("actionable next steps", '["See a geneticist"]'),
-    "questions": ("questions a patient should ask", '["Is genetic testing needed?"]'),
+    "analysis": ("Analyze these potential rare disease diagnoses", json.dumps({"conditions": [
+        {"name": "Ehlers-Danlos Syndrome", "confidence": 0.8, "rationale": "Classic triad."},
+    ]})),
+    "next_steps": ("actionable next steps", '{"items": ["See a geneticist"]}'),
+    "questions": ("questions a patient should ask", '{"items": ["Is genetic testing needed?"]}'),
 }
 
 
@@ -42,6 +46,8 @@ class FakeGemini:
     def __init__(self):
         self.aio = SimpleNamespace(models=self)
         self.calls = {name: 0 for name in ROUTES}
+        self.configs = {}  # route -> config of the last call
+        self.responses = {}  # route -> override for ROUTES text
         self.failures = {}
 
     def fail(self, route: str, error: Exception, times: int = None, only_if: str = None):
@@ -52,24 +58,25 @@ class FakeGemini:
     async def generate_content(self, model, contents, config=None):
         route = next(name for name, (marker, _) in ROUTES.items() if marker in contents)
         self.calls[route] += 1
+        self.configs[route] = config
 
         if route in self.failures:
             error, times, only_if = self.failures[route]
             if (only_if is None or only_if in contents) and (times is None or self.calls[route] <= times):
                 raise error
 
-        return SimpleNamespace(text=ROUTES[route][1])
+        return SimpleNamespace(text=self.responses.get(route, ROUTES[route][1]))
 
 
 PUBMED_ARTICLES = [
-    {"pmid": "1", "title": "Hypermobile EDS review", "abstract": "Joint hypermobility and skin findings.",
-     "authors": [], "year": "2023", "url": "https://pubmed.ncbi.nlm.nih.gov/1/"},
+    Article(pmid="1", title="Hypermobile EDS review", abstract="Joint hypermobility and skin findings.",
+            year="2023", url="https://pubmed.ncbi.nlm.nih.gov/1/"),
 ]
 
 TRIALS = [
-    {"nct_id": "NCT00000001", "title": "EDS natural history", "description": "", "status": "RECRUITING",
-     "eligibility": "", "locations": ["Boston, Massachusetts, United States"],
-     "url": "https://clinicaltrials.gov/study/NCT00000001"},
+    ClinicalTrial(nct_id="NCT00000001", title="EDS natural history", status="RECRUITING",
+                  locations=["Boston, Massachusetts, United States"],
+                  url="https://clinicaltrials.gov/study/NCT00000001"),
 ]
 
 

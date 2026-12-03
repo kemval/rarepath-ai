@@ -1,8 +1,9 @@
 import logging
-from typing import Dict, List
+from typing import List
 
 from google import genai
 
+from models import CommunityResources, Condition
 from utils.llm import generate_text
 
 logger = logging.getLogger(f"rarepath.{__name__}")
@@ -14,7 +15,7 @@ class CommunityConnectorAgent:
     def __init__(self, client: genai.Client):
         self.client = client
 
-    async def find_communities(self, conditions: List[Dict]) -> List[Dict]:
+    async def find_communities(self, conditions: List[Condition]) -> List[CommunityResources]:
         """
         Find patient advocacy groups and support communities.
 
@@ -22,22 +23,12 @@ class CommunityConnectorAgent:
         fails, the last error is raised so the orchestrator can report it.
         """
 
-        if not conditions:
-            return []
-
-        top_conditions = sorted(
-            conditions,
-            key=lambda x: x.get('confidence', 0) if isinstance(x.get('confidence'), (int, float)) else 0,
-            reverse=True
-        )[:3]
-
+        top_conditions = sorted(conditions, key=lambda c: c.confidence, reverse=True)[:3]
         communities = []
         last_error = None
 
         for condition in top_conditions:
-            condition_name = condition.get('name', '')
-
-            community_prompt = f"""Find patient support communities and resources for people with {condition_name}.
+            community_prompt = f"""Find patient support communities and resources for people with {condition.name}.
 
 Look for:
 1. Official patient advocacy organizations (e.g., foundations, associations)
@@ -57,9 +48,9 @@ Return top 5 resources."""
 
             try:
                 resources = await generate_text(self.client, community_prompt, google_search=True)
-                communities.append({'condition': condition_name, 'resources': resources})
+                communities.append(CommunityResources(condition=condition.name, resources=resources))
             except Exception as e:
-                logger.warning("Community search failed for %s: %s", condition_name, e)
+                logger.warning("Community search failed for %s: %s", condition.name, e)
                 last_error = e
 
         if not communities and last_error is not None:

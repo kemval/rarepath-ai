@@ -1,7 +1,9 @@
-from google import genai
-from typing import Dict, List
 import asyncio
 import time
+from typing import List
+
+from google import genai
+
 from agents.symptom_aggregator import SymptomAggregatorAgent
 from agents.literature_search_agent import LiteratureSearchAgent
 from agents.specialist_finder import SpecialistFinderAgent
@@ -13,11 +15,11 @@ from utils.memory import SessionManager, MemoryBank
 from utils.logger import RarePathLogger
 from utils.retry_utils import RateLimiter
 from config import Config
+from models import ClinicalTrial, Report, SearchWarnings, SymptomProfile
 
 class RarePathOrchestrator:
     """
     Master orchestrator coordinating all agents in the diagnostic journey
-    NOW WITH: All 7 agents, memory, logging, and full workflow
     """
     
     def __init__(self, api_key: str):
@@ -48,7 +50,7 @@ class RarePathOrchestrator:
         patient_input: str, 
         session_id: str = "default",
         patient_location: str = "United States"
-    ) -> Dict:
+    ) -> Report:
         """
         Complete diagnostic journey with all agents
         """
@@ -63,12 +65,7 @@ class RarePathOrchestrator:
         self.logger.log_agent_call("Orchestrator", "start_journey")
         
         # Track warnings for failed API calls
-        warnings = {
-            'conditions_failed': False,
-            'trials_failed': False,
-            'specialists_failed': False,
-            'communities_failed': False
-        }
+        warnings = SearchWarnings()
         
         try:
             # STEP 1: Symptom Collection (Sequential)
@@ -77,9 +74,9 @@ class RarePathOrchestrator:
             
             await self.rate_limiter.acquire()  # Rate limit
             symptoms = await self.symptom_agent.collect_symptoms(patient_input, session_id)
-            self.memory_bank.store_session(session_id, {'symptoms': symptoms})
+            self.memory_bank.store_session(session_id, {'symptoms': symptoms.model_dump()})
             
-            print(f"✓ Identified {len(symptoms.get('primary_symptoms', []))} primary symptoms")
+            print(f"✓ Identified {len(symptoms.primary_symptoms)} primary symptoms")
             
             # STEP 2: Parallel Search Phase
             print("\n🔍 Step 2: Running parallel searches...")
@@ -106,17 +103,17 @@ class RarePathOrchestrator:
                 self.logger.log_error(literature_results, "literature_search")
                 print(f"⚠️  Literature search failed: {type(literature_results).__name__}: {str(literature_results)[:200]}")
                 literature_results = []
-                warnings['conditions_failed'] = True
+                warnings.conditions_failed = True
             if isinstance(trial_results, Exception):
                 self.logger.log_error(trial_results, "clinical_trials_search")
                 print(f"⚠️  Clinical trials search failed: {type(trial_results).__name__}: {str(trial_results)[:200]}")
                 trial_results = []
-                warnings['trials_failed'] = True
+                warnings.trials_failed = True
             
             # Store in memory
             self.memory_bank.store_session(session_id, {
-                'conditions': literature_results,
-                'trials': trial_results
+                'conditions': [c.model_dump() for c in literature_results],
+                'trials': [t.model_dump() for t in trial_results]
             })
             
             print(f"✓ Found {len(literature_results)} potential conditions")
@@ -137,7 +134,7 @@ class RarePathOrchestrator:
                 self.logger.log_error(e, "specialists_search")
                 print(f"⚠️  Specialist search failed: {str(e)[:100]}")
                 specialists = []
-                warnings['specialists_failed'] = True
+                warnings.specialists_failed = True
             
             # STEP 4: Find communities
             print("\n🤝 Step 4: Connecting with patient communities...")
@@ -151,7 +148,7 @@ class RarePathOrchestrator:
                 self.logger.log_error(e, "communities_search")
                 print(f"⚠️  Community search failed: {str(e)[:100]}")
                 communities = []
-                warnings['communities_failed'] = True
+                warnings.communities_failed = True
             
             # STEP 5: Compile comprehensive report
             print("\n📊 Step 5: Compiling comprehensive report...")
@@ -165,23 +162,12 @@ class RarePathOrchestrator:
                 trial_results
             )
             
-            # Add community resources to report
-            report['community_resources'] = communities
-            
-            # Add warnings to report
-            report['_warnings'] = warnings
-            
-            # Calculate metrics
-            end_time = time.time()
-            total_time = end_time - start_time
-            
+            total_time = time.time() - start_time
             self.logger.log_api_call("Orchestrator", "complete_journey", total_time)
-            
-            report['execution_metrics'] = {
-                'total_time_seconds': total_time,
-                'agents_used': 7,
-                'api_calls': self.logger.get_metrics()
-            }
+
+            report.community_resources = communities
+            report.warnings = warnings
+            report.total_time_seconds = total_time
             
             print("\n✓ Diagnostic journey complete!")
             print(f"  Total time: {total_time:.2f} seconds")
@@ -202,11 +188,8 @@ class RarePathOrchestrator:
             print("  • Consider waiting a few minutes if you hit rate limits")
             raise
     
-    async def _search_clinical_trials(self, symptoms: Dict) -> List[Dict]:
+    async def _search_clinical_trials(self, symptoms: SymptomProfile) -> List[ClinicalTrial]:
         """Search for clinical trials"""
-        primary_symptoms = symptoms.get('primary_symptoms', [])
-        if not primary_symptoms:
+        if not symptoms.primary_symptoms:
             return []
-        
-        trials = self.trials_tool.search(primary_symptoms[0], max_results=5)
-        return trials
+        return self.trials_tool.search(symptoms.primary_symptoms[0], max_results=5)

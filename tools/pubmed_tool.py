@@ -1,9 +1,11 @@
 import logging
 import time
 import xml.etree.ElementTree as ET
-from typing import Dict, List
+from typing import List
 
 import requests
+
+from models import Article
 
 logger = logging.getLogger(f"rarepath.{__name__}")
 
@@ -16,7 +18,7 @@ class PubMedTool:
     def __init__(self, api_key: str = ""):
         self.api_key = api_key
 
-    def search(self, query: str, max_results: int = 20) -> List[Dict]:
+    def search(self, query: str, max_results: int = 20) -> List[Article]:
         """
         Search PubMed for articles matching the query
 
@@ -25,7 +27,7 @@ class PubMedTool:
             max_results: Maximum number of results to return
 
         Returns:
-            List of article dictionaries with title, abstract, authors, etc.
+            Articles with title, abstract, authors, etc.
 
         Raises:
             requests.RequestException: if PubMed cannot be reached or returns an error
@@ -63,7 +65,7 @@ class PubMedTool:
 
         return self._parse_pubmed_xml(fetch_response.text)
 
-    def _parse_pubmed_xml(self, xml_text: str) -> List[Dict]:
+    def _parse_pubmed_xml(self, xml_text: str) -> List[Article]:
         """Parse PubMed XML response into structured data"""
         articles = []
 
@@ -82,14 +84,14 @@ class PubMedTool:
                     if lastname is not None and firstname is not None:
                         authors.append(f"{firstname.text} {lastname.text}")
 
-                articles.append({
-                    'pmid': pmid,
-                    'title': self._text(title_elem) or "No title",
-                    'abstract': self._text(abstract_elem) or "No abstract available",
-                    'authors': authors,
-                    'year': year_elem.text if year_elem is not None else "Unknown",
-                    'url': f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/" if pmid else ""
-                })
+                articles.append(Article(
+                    pmid=pmid,
+                    title=self._text(title_elem) or "No title",
+                    abstract=self._text(abstract_elem) or "No abstract available",
+                    authors=authors,
+                    year=year_elem.text if year_elem is not None else "Unknown",
+                    url=f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/" if pmid else "",
+                ))
             except Exception as e:
                 logger.warning("Skipping unparsable PubMed article: %s", e)
 

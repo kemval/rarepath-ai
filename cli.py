@@ -8,10 +8,9 @@ Usage:
 
 import argparse
 import asyncio
-from typing import Dict
-
 from agents.orchestrator import RarePathOrchestrator
 from config import Config
+from models import Report
 
 DEMO_INPUT = """I've been experiencing chronic joint pain and hypermobility for the past 3 years.
 My joints frequently dislocate, especially my shoulders and knees. I also have
@@ -35,87 +34,78 @@ def read_symptoms() -> str:
     return "\n".join(lines).strip()
 
 
-def format_confidence(confidence) -> str:
-    """Confidence may be a 0-1 number or a label such as 'High'"""
-    if isinstance(confidence, (int, float)):
-        return f"{confidence:.0%}"
-    return str(confidence) if confidence else "N/A"
-
-
 def section(title: str):
     print(f"\n\n{title}")
     print("-" * 80)
 
 
-def display_report(report: Dict):
+def display_report(report: Report):
     """Print the diagnostic report"""
-    warnings = report.get('_warnings', {})
+    warnings = report.warnings
 
     print("\n" + "=" * 80)
     print("📊 YOUR COMPREHENSIVE DIAGNOSTIC REPORT")
     print("=" * 80)
 
     section("📝 EXECUTIVE SUMMARY")
-    print(report.get('executive_summary', 'No summary available'))
+    print(report.executive_summary)
 
     section("🔍 POTENTIAL RARE DISEASE DIAGNOSES")
-    if warnings.get('conditions_failed'):
+    if warnings.conditions_failed:
         print("⚠️  Literature search failed; results are incomplete. Try again in a minute.")
-    diagnoses = [d for d in report.get('potential_diagnoses', []) if isinstance(d, dict)]
-    for i, diagnosis in enumerate(diagnoses[:5], 1):
-        print(f"\n{i}. {diagnosis.get('name', 'Unknown Condition')}")
-        print(f"   Confidence: {format_confidence(diagnosis.get('confidence'))}")
-        if diagnosis.get('matching_symptoms'):
-            print(f"   Matching Symptoms: {', '.join(map(str, diagnosis['matching_symptoms']))}")
-        if diagnosis.get('diagnostic_tests'):
-            print(f"   Recommended Tests: {', '.join(map(str, diagnosis['diagnostic_tests']))}")
-    if not diagnoses:
+    for i, diagnosis in enumerate(report.potential_diagnoses[:5], 1):
+        print(f"\n{i}. {diagnosis.name}")
+        print(f"   Confidence: {diagnosis.confidence:.0%}")
+        if diagnosis.rationale:
+            print(f"   Why: {diagnosis.rationale}")
+        if diagnosis.matching_symptoms:
+            print(f"   Matching Symptoms: {', '.join(diagnosis.matching_symptoms)}")
+        if diagnosis.diagnostic_tests:
+            print(f"   Recommended Tests: {', '.join(diagnosis.diagnostic_tests)}")
+    if not report.potential_diagnoses:
         print("No specific conditions identified. Please consult with your doctor.")
 
     section("👨‍⚕️ SPECIALIST RECOMMENDATIONS")
-    if warnings.get('specialists_failed'):
+    if warnings.specialists_failed:
         print("⚠️  Specialist search failed. Try again in a minute.")
-    specialists = report.get('specialist_recommendations', [])
-    for spec in specialists[:5]:
-        print(f"\nFor {spec.get('condition', '')}:")
-        print(spec.get('recommendations', 'See specialist'))
-    if not specialists:
+    for spec in report.specialist_recommendations[:5]:
+        print(f"\nFor {spec.condition}:")
+        print(spec.recommendations)
+    if not report.specialist_recommendations:
         print("Consult with your primary care physician for specialist referrals.")
 
     section("🔬 RELEVANT CLINICAL TRIALS")
-    if warnings.get('trials_failed'):
+    if warnings.trials_failed:
         print("⚠️  Clinical trials search failed. Try again in a minute.")
-    trials = report.get('clinical_trials', [])
-    for i, trial in enumerate(trials[:3], 1):
-        print(f"\n{i}. {trial.get('title', 'Unknown Trial')}")
-        print(f"   Status: {trial.get('status', 'Unknown')}")
-        print(f"   NCT ID: {trial.get('nct_id', 'N/A')}")
-        print(f"   URL: {trial.get('url', 'N/A')}")
-        if trial.get('locations'):
-            print(f"   Locations: {', '.join(trial['locations'][:3])}")
-    if not trials:
+    for i, trial in enumerate(report.clinical_trials[:3], 1):
+        print(f"\n{i}. {trial.title}")
+        print(f"   Status: {trial.status or 'Unknown'}")
+        print(f"   NCT ID: {trial.nct_id}")
+        print(f"   URL: {trial.url}")
+        if trial.locations:
+            print(f"   Locations: {', '.join(trial.locations[:3])}")
+    if not report.clinical_trials:
         print("No active clinical trials found at this time.")
 
     section("🤝 PATIENT COMMUNITY RESOURCES")
-    if warnings.get('communities_failed'):
+    if warnings.communities_failed:
         print("⚠️  Community search failed. Try again in a minute.")
-    communities = report.get('community_resources', [])
-    for comm in communities[:3]:
-        print(f"\nFor {comm.get('condition', '')}:")
-        print(comm.get('resources', 'Check patient advocacy websites'))
-    if not communities:
+    for comm in report.community_resources[:3]:
+        print(f"\nFor {comm.condition}:")
+        print(comm.resources)
+    if not report.community_resources:
         print("Search for patient advocacy groups related to your conditions.")
 
     section("📋 RECOMMENDED NEXT STEPS")
-    for i, step in enumerate(report.get('next_steps', []), 1):
+    for i, step in enumerate(report.next_steps, 1):
         print(f"{i}. {step}")
 
     section("❓ QUESTIONS TO ASK YOUR DOCTOR")
-    for i, question in enumerate(report.get('questions_for_doctor', []), 1):
+    for i, question in enumerate(report.questions_for_doctor, 1):
         print(f"{i}. {question}")
 
     section("⚠️  IMPORTANT DISCLAIMER")
-    print(report.get('disclaimer', ''))
+    print(report.disclaimer)
 
     print("\n" + "=" * 80)
     print("Report complete. Save this information to share with your healthcare providers.")
