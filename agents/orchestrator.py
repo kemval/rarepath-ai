@@ -1,6 +1,4 @@
-import asyncio
 import time
-from typing import List
 
 from google import genai
 
@@ -9,13 +7,14 @@ from agents.literature_search_agent import LiteratureSearchAgent
 from agents.specialist_finder import SpecialistFinderAgent
 from agents.history_compiler import HistoryCompilerAgent
 from agents.community_connector import CommunityConnectorAgent
+from agents.trial_matcher import TrialMatcherAgent
 from tools.pubmed_tool import PubMedTool
 from tools.clinical_trials_tool import ClinicalTrialsTool
 from utils.memory import SessionManager, MemoryBank
 from utils.logger import RarePathLogger
 from utils.retry_utils import RateLimiter
 from config import Config
-from models import ClinicalTrial, Report, SearchWarnings, SymptomProfile
+from models import Report, SearchWarnings
 
 class RarePathOrchestrator:
     """
@@ -36,6 +35,7 @@ class RarePathOrchestrator:
         self.specialist_agent = SpecialistFinderAgent(self.client)
         self.history_agent = HistoryCompilerAgent(self.client)
         self.community_agent = CommunityConnectorAgent(self.client)
+        self.trial_matcher = TrialMatcherAgent(self.trials_tool)
         
         # Initialize memory and logging
         self.session_manager = SessionManager()
@@ -78,47 +78,39 @@ class RarePathOrchestrator:
             
             print(f"✓ Identified {len(symptoms.primary_symptoms)} primary symptoms")
             
-            # STEP 2: Parallel Search Phase
-            print("\n🔍 Step 2: Running parallel searches...")
-            print("  → Searching medical literature...")
-            print("  → Finding specialists...")
-            print("  → Matching clinical trials...")
-            print("  → Connecting communities...")
-            
-            self.logger.log_agent_call("ParallelSearch", "start")
-            
-            # Rate limit before parallel search
-            await self.rate_limiter.acquire()
-            
-            # Run all search agents in parallel
-            results = await asyncio.gather(
-                self.literature_agent.search_conditions(symptoms),
-                self._search_clinical_trials(symptoms),
-                return_exceptions=True
-            )
-            
-            literature_results, trial_results = results
+            # STEP 2: Literature search
+            print("\n🔍 Step 2: Searching medical literature...")
+            self.logger.log_agent_call("LiteratureSearch", "search")
 
-            if isinstance(literature_results, Exception):
-                self.logger.log_error(literature_results, "literature_search")
-                print(f"⚠️  Literature search failed: {type(literature_results).__name__}: {str(literature_results)[:200]}")
+            await self.rate_limiter.acquire()
+            try:
+                literature_results = await self.literature_agent.search_conditions(symptoms)
+            except Exception as e:
+                self.logger.log_error(e, "literature_search")
+                print(f"⚠️  Literature search failed: {type(e).__name__}: {str(e)[:200]}")
                 literature_results = []
                 warnings.conditions_failed = True
-            if isinstance(trial_results, Exception):
-                self.logger.log_error(trial_results, "clinical_trials_search")
-                print(f"⚠️  Clinical trials search failed: {type(trial_results).__name__}: {str(trial_results)[:200]}")
-                trial_results = []
+            print(f"✓ Found {len(literature_results)} potential conditions")
+
+            # STEP 2b: Clinical trials for the conditions found
+            print("\n🧪 Matching clinical trials...")
+            self.logger.log_agent_call("TrialMatcher", "find")
+            try:
+                trial_results, trials_near_location = self.trial_matcher.find_trials(
+                    literature_results, symptoms, patient_location
+                )
+            except Exception as e:
+                self.logger.log_error(e, "clinical_trials_search")
+                print(f"⚠️  Clinical trials search failed: {type(e).__name__}: {str(e)[:200]}")
+                trial_results, trials_near_location = [], False
                 warnings.trials_failed = True
-            
-            # Store in memory
+            print(f"✓ Found {len(trial_results)} relevant clinical trials")
+
             self.memory_bank.store_session(session_id, {
                 'conditions': [c.model_dump() for c in literature_results],
                 'trials': [t.model_dump() for t in trial_results]
             })
-            
-            print(f"✓ Found {len(literature_results)} potential conditions")
-            print(f"✓ Found {len(trial_results)} relevant clinical trials")
-            
+
             # STEP 3: Find specialists (depends on conditions)
             print("\n👨‍⚕️ Step 3: Finding specialists...")
             self.logger.log_agent_call("SpecialistFinder", "find")
@@ -166,6 +158,7 @@ class RarePathOrchestrator:
             self.logger.log_api_call("Orchestrator", "complete_journey", total_time)
 
             report.community_resources = communities
+            report.trials_near_location = trials_near_location
             report.warnings = warnings
             report.total_time_seconds = total_time
             
@@ -187,9 +180,3 @@ class RarePathOrchestrator:
             print("  • Visit https://ai.google.dev/gemini-api/docs/rate-limits for rate limit info")
             print("  • Consider waiting a few minutes if you hit rate limits")
             raise
-    
-    async def _search_clinical_trials(self, symptoms: SymptomProfile) -> List[ClinicalTrial]:
-        """Search for clinical trials"""
-        if not symptoms.primary_symptoms:
-            return []
-        return self.trials_tool.search(symptoms.primary_symptoms[0], max_results=5)

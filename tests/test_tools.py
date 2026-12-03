@@ -43,6 +43,32 @@ def test_pubmed_parses_titles_and_abstracts_with_inline_markup():
     )
 
 
+def test_pubmed_joins_labelled_abstract_sections():
+    xml = PUBMED_XML.replace(
+        "<Abstract><AbstractText>Patients with <sup>2</sup> findings.</AbstractText></Abstract>",
+        '<Abstract><AbstractText Label="BACKGROUND">Rare.</AbstractText>'
+        '<AbstractText Label="CONCLUSIONS">Test early.</AbstractText></Abstract>',
+    )
+
+    article, = PubMedTool()._parse_pubmed_xml(xml)
+
+    assert article.abstract == "BACKGROUND: Rare.\nCONCLUSIONS: Test early."
+
+
+def test_clinical_trials_location_filter_is_sent(monkeypatch):
+    sent = []
+    def get(url, params, timeout):
+        sent.append(params)
+        return fake_response(json_data={'studies': []})
+    monkeypatch.setattr(requests, "get", get)
+
+    ClinicalTrialsTool().search("Ehlers-Danlos Syndrome", location="Spain")
+    ClinicalTrialsTool().search("Ehlers-Danlos Syndrome")
+
+    assert sent[0]['query.locn'] == "Spain"
+    assert 'query.locn' not in sent[1]
+
+
 def test_pubmed_search_fetches_ids_then_articles(monkeypatch):
     responses = iter([
         fake_response(json_data={'esearchresult': {'idlist': ["12345"]}}),

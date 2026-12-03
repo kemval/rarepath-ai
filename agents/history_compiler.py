@@ -12,6 +12,7 @@ from models import (
     SymptomProfile,
     TextList,
 )
+from agents.literature_search_agent import cite_only
 from utils.llm import generate_structured, generate_text
 
 logger = logging.getLogger(f"rarepath.{__name__}")
@@ -106,14 +107,24 @@ Patient Symptoms: {symptoms.primary_symptoms}
 Potential Conditions:
 {candidates}
 
-Return the same conditions, keeping their names, ordered from most to least likely. For each:
+Return the same conditions, keeping their names and PMIDs, ordered from most to least likely. For each:
 1. Explain why the diagnosis fits the patient's presentation
 2. List the key diagnostic tests needed to confirm or rule it out
 3. Give a confidence score from 0.0 to 1.0
 4. List additional symptoms that would increase confidence"""
 
         analyzed = (await generate_structured(self.client, analysis_prompt, ConditionList)).conditions
-        return analyzed or conditions
+        if not analyzed:
+            return conditions
+
+        # Citations come from the literature search: restore any the model dropped
+        # and never keep one it made up
+        known = {pmid for c in conditions for pmid in c.pmids}
+        by_name = {c.name.casefold(): c.pmids for c in conditions}
+        return [
+            cite_only(c if c.pmids else c.model_copy(update={'pmids': by_name.get(c.name.casefold(), [])}), known)
+            for c in analyzed
+        ]
 
     async def _generate_next_steps(self, conditions: List[Condition], symptoms: SymptomProfile) -> List[str]:
         """Generate actionable next steps for patient"""

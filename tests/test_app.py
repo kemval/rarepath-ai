@@ -11,7 +11,7 @@ from streamlit.testing.v1 import AppTest
 
 from agents.orchestrator import RarePathOrchestrator
 from config import Config
-from models import Report, SymptomProfile
+from models import Condition, Report, Source, SpecialistRecommendation, SymptomProfile
 
 APP = Path(__file__).resolve().parent.parent / "app_streamlit.py"
 SYMPTOMS = "Chronic joint pain, hypermobility and very stretchy skin for three years."
@@ -31,7 +31,12 @@ def journeys(monkeypatch, tmp_path):
         return Report(
             executive_summary=f"Report for {session_id}",
             symptom_profile=SymptomProfile(primary_symptoms=["joint pain"]),
-            potential_diagnoses=[], specialist_recommendations=[], clinical_trials=[],
+            potential_diagnoses=[Condition(name="Ehlers-Danlos Syndrome", confidence=0.8, pmids=["123"])],
+            specialist_recommendations=[SpecialistRecommendation(
+                condition="Ehlers-Danlos Syndrome", recommendations="Genetics clinic",
+                sources=[Source(title="Clinic page", url="https://example.org/clinic")],
+            )],
+            clinical_trials=[],
             next_steps=["See a geneticist"], questions_for_doctor=[],
         )
 
@@ -61,6 +66,9 @@ def test_each_session_gets_its_own_orchestrator_and_session_id(journeys):
     assert id_a != id_b and "default" not in (id_a, id_b)
     assert first.session_state.results.executive_summary == f"Report for {id_a}"
     assert any(f"Report for {id_a}" in i.value for i in first.info)  # report rendered
+    shown = "\n".join(m.value for m in first.markdown)
+    assert "[PMID 123](https://pubmed.ncbi.nlm.nih.gov/123/)" in shown
+    assert "[Clinic page](https://example.org/clinic)" in shown
 
 
 def test_usage_limit_blocks_new_journeys(journeys, monkeypatch):

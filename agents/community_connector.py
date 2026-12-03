@@ -4,7 +4,7 @@ from typing import List
 from google import genai
 
 from models import CommunityResources, Condition
-from utils.llm import generate_text
+from utils.llm import generate_grounded
 
 logger = logging.getLogger(f"rarepath.{__name__}")
 
@@ -47,8 +47,8 @@ Provide:
 Return top 5 resources."""
 
             try:
-                resources = await generate_text(self.client, community_prompt, google_search=True)
-                communities.append(CommunityResources(condition=condition.name, resources=resources))
+                resources, sources = await generate_grounded(self.client, community_prompt)
+                communities.append(CommunityResources(condition=condition.name, resources=resources, sources=sources))
             except Exception as e:
                 logger.warning("Community search failed for %s: %s", condition.name, e)
                 last_error = e

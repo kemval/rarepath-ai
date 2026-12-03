@@ -111,6 +111,11 @@ def run_diagnosis(patient_input: str, location: str):
     finally:
         loop.close()
 
+def show_sources(sources):
+    """List the web pages a grounded answer relied on"""
+    if sources:
+        st.markdown("**Sources:** " + " · ".join(f"[{source.title}]({source.url})" for source in sources[:8]))
+
 # Main UI
 st.markdown('<h1 class="main-header">RarePath AI</h1>', unsafe_allow_html=True)
 st.markdown('<p class="sub-header">Rare Disease Diagnostic Assistant powered by AI Agents</p>', unsafe_allow_html=True)
@@ -271,6 +276,13 @@ else:
                         st.markdown("**Symptoms worth checking:**")
                         for symptom in condition.additional_symptoms_to_check:
                             st.markdown(f"- {symptom}")
+                    if condition.pmids:
+                        links = ", ".join(
+                            f"[PMID {pmid}]({url})" for pmid, url in zip(condition.pmids, condition.pubmed_urls)
+                        )
+                        st.markdown(f"**Supporting articles:** {links}")
+                    else:
+                        st.caption("No supporting article was cited for this condition.")
         else:
             st.info("No specific conditions identified. Please consult with a healthcare provider for further evaluation.")
 
@@ -278,6 +290,8 @@ else:
         if warnings.trials_failed:
             st.warning("⚠️ The clinical trials search failed. Please try again later.")
         if report.clinical_trials:
+            if not report.trials_near_location:
+                st.caption(f"No recruiting trials found near {location}; showing trials in other locations.")
             for i, trial in enumerate(report.clinical_trials[:5], 1):
                 with st.expander(f"Trial {i}: {trial.title or 'Clinical Trial'}"):
                     col1, col2 = st.columns(2)
@@ -300,9 +314,11 @@ else:
         if warnings.specialists_failed:
             st.warning("⚠️ The specialist search failed. Please try again in a moment.")
         if report.specialist_recommendations:
+            st.caption("Found with web search: verify names and contact details before relying on them.")
             for spec in report.specialist_recommendations[:3]:
                 st.markdown(f"**{spec.condition}**")
                 st.markdown(spec.recommendations)
+                show_sources(spec.sources)
                 st.markdown("---")
         else:
             st.info("General recommendation: Consult with your primary care physician for specialist referrals.")
@@ -314,6 +330,7 @@ else:
             for community in report.community_resources[:3]:
                 with st.expander(f"Resources for {community.condition}"):
                     st.markdown(community.resources)
+                    show_sources(community.sources)
         elif not warnings.communities_failed:
             st.info("No community resources found for the identified conditions.")
 

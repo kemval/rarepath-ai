@@ -8,6 +8,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from google.genai import types
 
 from models import Article, ClinicalTrial
 
@@ -24,7 +25,7 @@ ROUTES = {
         "queries": ["hypermobility skin hyperextensibility", "bruising connective tissue"],
     })),
     "articles": ("Analyze these medical research articles", json.dumps({"conditions": [
-        {"name": "Ehlers-Danlos Syndrome", "confidence": 0.85,
+        {"name": "Ehlers-Danlos Syndrome", "confidence": 0.85, "pmids": ["1", "99999"],
          "matching_symptoms": ["joint hypermobility"], "diagnostic_tests": ["genetic testing"]},
         {"name": "Marfan Syndrome", "confidence": 0.4},
     ]})),
@@ -47,6 +48,7 @@ class FakeGemini:
         self.aio = SimpleNamespace(models=self)
         self.calls = {name: 0 for name in ROUTES}
         self.configs = {}  # route -> config of the last call
+        self.prompts = {}  # route -> prompt of the last call
         self.responses = {}  # route -> override for ROUTES text
         self.failures = {}
 
@@ -59,13 +61,20 @@ class FakeGemini:
         route = next(name for name, (marker, _) in ROUTES.items() if marker in contents)
         self.calls[route] += 1
         self.configs[route] = config
+        self.prompts[route] = contents
 
         if route in self.failures:
             error, times, only_if = self.failures[route]
             if (only_if is None or only_if in contents) and (times is None or self.calls[route] <= times):
                 raise error
 
-        return SimpleNamespace(text=self.responses.get(route, ROUTES[route][1]))
+        candidate = {"content": {"role": "model", "parts": [{"text": self.responses.get(route, ROUTES[route][1])}]}}
+        if config and config.get("tools"):
+            candidate["grounding_metadata"] = {"grounding_chunks": [
+                {"web": {"uri": f"https://example.org/{route}", "title": f"{route} source"}},
+                {"web": {"uri": f"https://example.org/{route}", "title": "duplicate"}},
+            ]}
+        return types.GenerateContentResponse.model_validate({"candidates": [candidate]})
 
 
 PUBMED_ARTICLES = [
@@ -101,5 +110,5 @@ def orchestrator(gemini, monkeypatch, tmp_path):
     monkeypatch.setattr(orchestrator_module.genai, "Client", lambda api_key: gemini)
     orch = orchestrator_module.RarePathOrchestrator("test-key")
     monkeypatch.setattr(orch.pubmed_tool, "search", lambda query, max_results=20: list(PUBMED_ARTICLES))
-    monkeypatch.setattr(orch.trials_tool, "search", lambda condition, max_results=10: list(TRIALS))
+    monkeypatch.setattr(orch.trials_tool, "search", lambda condition, max_results=10, location="": list(TRIALS))
     return orch

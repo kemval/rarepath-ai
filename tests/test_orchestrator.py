@@ -3,7 +3,7 @@ import requests
 
 from agents.history_compiler import DEFAULT_NEXT_STEPS
 from config import Config
-from models import ConditionList, Report, SearchWarnings, SymptomProfile
+from models import Article, ConditionList, Report, SearchWarnings, SymptomProfile
 
 RATE_LIMITED = Exception("429 RESOURCE_EXHAUSTED")
 
@@ -25,6 +25,34 @@ async def test_full_journey_builds_report(orchestrator):
     assert report.community_resources[0].resources
     assert report.next_steps == ["See a geneticist"]
     assert report.questions_for_doctor == ["Is genetic testing needed?"]
+    assert report.trials_near_location is True
+
+
+async def test_conditions_cite_only_articles_retrieved_from_pubmed(orchestrator):
+    report = await run(orchestrator)
+
+    # "99999" was invented by the model; "1" was restored after the report analysis dropped it
+    assert report.potential_diagnoses[0].pmids == ["1"]
+    assert report.potential_diagnoses[0].pubmed_urls == ["https://pubmed.ncbi.nlm.nih.gov/1/"]
+
+
+async def test_literature_analysis_gets_each_article_once_with_full_abstract(orchestrator, gemini, monkeypatch):
+    long_abstract = "BACKGROUND: " + "hypermobility " * 100 + "CONCLUSIONS: end"
+    article = Article(pmid="7", title="EDS cohort", abstract=long_abstract)
+    monkeypatch.setattr(orchestrator.pubmed_tool, "search", lambda query, max_results=20: [article])
+
+    await run(orchestrator)
+
+    prompt = gemini.prompts["articles"]
+    assert prompt.count("PMID 7 ") == 1  # same article from every query, sent once
+    assert "CONCLUSIONS: end" in prompt
+
+
+async def test_grounded_answers_keep_their_web_sources(orchestrator):
+    report = await run(orchestrator)
+
+    assert [s.url for s in report.specialist_recommendations[0].sources] == ["https://example.org/specialists"]
+    assert report.community_resources[0].sources[0].title == "communities source"
 
 
 async def test_gemini_calls_use_schema_and_system_instruction(orchestrator, gemini):
@@ -83,7 +111,7 @@ async def test_pubmed_outage_is_reported(orchestrator, monkeypatch):
 
 
 async def test_trials_outage_is_reported(orchestrator, monkeypatch):
-    def outage(condition, max_results=10):
+    def outage(condition, max_results=10, location=""):
         raise requests.HTTPError("503 Server Error")
     monkeypatch.setattr(orchestrator.trials_tool, "search", outage)
 

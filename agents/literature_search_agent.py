@@ -1,5 +1,5 @@
 import logging
-from typing import List
+from typing import List, Set
 
 from google import genai
 
@@ -12,6 +12,9 @@ logger = logging.getLogger(f"rarepath.{__name__}")
 
 class LiteratureSearchAgent:
     """Agent that searches medical literature for matching conditions"""
+
+    MAX_ARTICLES = 15  # analyzed by the LLM, after removing duplicates
+    MAX_ABSTRACT_CHARS = 2000
 
     def __init__(self, client: genai.Client, pubmed_tool: PubMedTool):
         self.client = client
@@ -39,14 +42,16 @@ Queries should:
         queries = (await generate_structured(self.client, query_generation_prompt, SearchQueries)).queries
         logger.debug("Generated %d search queries: %s", len(queries), queries[:3])
 
-        all_articles = []
+        articles = {}
         for query in queries[:3]:
-            articles = self.pubmed_tool.search(query, max_results=10)
-            logger.debug("PubMed returned %d articles for %r", len(articles), query[:50])
-            all_articles.extend(articles)
+            results = self.pubmed_tool.search(query, max_results=10)
+            logger.debug("PubMed returned %d articles for %r", len(results), query[:50])
+            for article in results:
+                articles.setdefault(article.pmid, article)
 
-        conditions = await self._analyze_articles(all_articles, symptoms)
-        logger.info("Extracted %d conditions from %d articles", len(conditions), len(all_articles))
+        selected = list(articles.values())[:self.MAX_ARTICLES]
+        conditions = await self._analyze_articles(selected, symptoms)
+        logger.info("Extracted %d conditions from %d articles", len(conditions), len(selected))
         return conditions
 
     async def _analyze_articles(self, articles: List[Article], symptoms: SymptomProfile) -> List[Condition]:
@@ -61,13 +66,25 @@ Articles:
 
 For each potential rare disease, give its name, the patient symptoms it explains,
 a confidence score from 0.0 to 1.0, the tests that would confirm or rule it out,
-and the supporting evidence from the articles."""
+the supporting evidence from the articles, and the PMIDs of the articles above
+that support it. Cite only PMIDs listed above."""
 
-        return (await generate_structured(self.client, analysis_prompt, ConditionList)).conditions
+        conditions = (await generate_structured(self.client, analysis_prompt, ConditionList)).conditions
+        return [cite_only(condition, {a.pmid for a in articles}) for condition in conditions]
 
     def _format_articles_for_analysis(self, articles: List[Article]) -> str:
         """Format articles for LLM analysis"""
         return "\n\n".join(
-            f"{i}. {article.title}\n   Abstract: {article.abstract[:200]}..."
-            for i, article in enumerate(articles[:5], 1)
+            f"PMID {article.pmid} ({article.year}): {article.title}\n"
+            f"Abstract: {article.abstract[:self.MAX_ABSTRACT_CHARS]}"
+            for article in articles
         )
+
+
+def cite_only(condition: Condition, known_pmids: Set[str]) -> Condition:
+    """Drop PMIDs the model did not get from PubMed: a citation must be real"""
+    unknown = set(condition.pmids) - known_pmids
+    if unknown:
+        logger.warning("Dropped unknown PMIDs for %s: %s", condition.name, unknown)
+    cited = [pmid for pmid in dict.fromkeys(condition.pmids) if pmid in known_pmids]
+    return condition.model_copy(update={'pmids': cited})

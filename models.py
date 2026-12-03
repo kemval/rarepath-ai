@@ -40,6 +40,14 @@ class Condition(BaseModel):
         default_factory=list,
         description="Symptoms that, if present, would make this diagnosis more likely",
     )
+    pmids: List[str] = Field(
+        default_factory=list,
+        description="PMIDs of the provided articles that support this condition; only PMIDs from the articles given",
+    )
+
+    @property
+    def pubmed_urls(self) -> List[str]:
+        return [f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/" for pmid in self.pmids]
 
 
 class ConditionList(BaseModel):
@@ -78,16 +86,24 @@ class ClinicalTrial(BaseModel):
     url: str = ""
 
 
+class Source(BaseModel):
+    """A web page Google Search grounding used for an answer"""
+    title: str
+    url: str
+
+
 # --- Report ------------------------------------------------------------------
 
 class SpecialistRecommendation(BaseModel):
     condition: str
     recommendations: str
+    sources: List[Source] = Field(default_factory=list)
 
 
 class CommunityResources(BaseModel):
     condition: str
     resources: str
+    sources: List[Source] = Field(default_factory=list)
 
 
 class SearchWarnings(BaseModel):
@@ -111,6 +127,7 @@ class Report(BaseModel):
     potential_diagnoses: List[Condition]
     specialist_recommendations: List[SpecialistRecommendation]
     clinical_trials: List[ClinicalTrial]
+    trials_near_location: bool = Field(False, description="False when no trials matched the patient's location")
     next_steps: List[str]
     questions_for_doctor: List[str]
     community_resources: List[CommunityResources] = Field(default_factory=list)

@@ -10,13 +10,14 @@ class ClinicalTrialsTool:
 
     BASE_URL = "https://clinicaltrials.gov/api/v2/studies"
 
-    def search(self, condition: str, max_results: int = 10) -> List[ClinicalTrial]:
+    def search(self, condition: str, max_results: int = 10, location: str = "") -> List[ClinicalTrial]:
         """
         Search for recruiting clinical trials matching a condition
 
         Args:
             condition: Medical condition (e.g., "Ehlers-Danlos Syndrome")
             max_results: Maximum number of trials to return
+            location: Only trials with a site matching this place (city, state or country)
 
         Returns:
             Recruiting trials
@@ -30,6 +31,8 @@ class ClinicalTrialsTool:
             'pageSize': max_results,
             'format': 'json'
         }
+        if location:
+            params['query.locn'] = location
 
         response = requests.get(self.BASE_URL, params=params, timeout=10)
         response.raise_for_status()

@@ -4,7 +4,7 @@ from typing import List
 from google import genai
 
 from models import Condition, SpecialistRecommendation, SpecialtyInfo
-from utils.llm import generate_structured, generate_text
+from utils.llm import generate_grounded, generate_structured
 
 logger = logging.getLogger(f"rarepath.{__name__}")
 
@@ -36,8 +36,9 @@ class SpecialistFinderAgent:
                 continue
             try:
                 specialty_info = await self._get_specialty_info(condition.name)
-                recommendations[condition.name] = await self._search_specialists(
-                    specialty_info, condition.name, location
+                text, sources = await self._search_specialists(specialty_info, condition.name, location)
+                recommendations[condition.name] = SpecialistRecommendation(
+                    condition=condition.name, recommendations=text, sources=sources
                 )
             except Exception as e:
                 logger.warning("Specialist search failed for %s: %s", condition.name, e)
@@ -46,10 +47,7 @@ class SpecialistFinderAgent:
         if not recommendations and last_error is not None:
             raise last_error
 
-        return [
-            SpecialistRecommendation(condition=name, recommendations=text)
-            for name, text in recommendations.items()
-        ]
+        return list(recommendations.values())
 
     async def _get_specialty_info(self, condition_name: str) -> SpecialtyInfo:
         """Ask which specialties diagnose and treat the condition"""
@@ -62,7 +60,7 @@ Identify the types of medical specialists who typically diagnose and treat {cond
 4. Search terms to find these specialists"""
         return await generate_structured(self.client, specialist_prompt, SpecialtyInfo)
 
-    async def _search_specialists(self, specialty_info: SpecialtyInfo, condition: str, location: str) -> str:
+    async def _search_specialists(self, specialty_info: SpecialtyInfo, condition: str, location: str):
         """Search for specialists using Gemini with Google Search grounding"""
         primary_specialty = specialty_info.primary_specialty
 
@@ -80,4 +78,4 @@ Provide top 5 results with:
 - Contact information (if available)
 - Why they're relevant for {condition}"""
 
-        return await generate_text(self.client, search_prompt, google_search=True)
+        return await generate_grounded(self.client, search_prompt)

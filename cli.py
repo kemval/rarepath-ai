@@ -39,6 +39,11 @@ def section(title: str):
     print("-" * 80)
 
 
+def print_sources(sources):
+    for source in sources[:8]:
+        print(f"   Source: {source.title} - {source.url}")
+
+
 def display_report(report: Report):
     """Print the diagnostic report"""
     warnings = report.warnings
@@ -62,6 +67,8 @@ def display_report(report: Report):
             print(f"   Matching Symptoms: {', '.join(diagnosis.matching_symptoms)}")
         if diagnosis.diagnostic_tests:
             print(f"   Recommended Tests: {', '.join(diagnosis.diagnostic_tests)}")
+        for url in diagnosis.pubmed_urls:
+            print(f"   Source: {url}")
     if not report.potential_diagnoses:
         print("No specific conditions identified. Please consult with your doctor.")
 
@@ -71,12 +78,15 @@ def display_report(report: Report):
     for spec in report.specialist_recommendations[:5]:
         print(f"\nFor {spec.condition}:")
         print(spec.recommendations)
+        print_sources(spec.sources)
     if not report.specialist_recommendations:
         print("Consult with your primary care physician for specialist referrals.")
 
     section("🔬 RELEVANT CLINICAL TRIALS")
     if warnings.trials_failed:
         print("⚠️  Clinical trials search failed. Try again in a minute.")
+    if report.clinical_trials and not report.trials_near_location:
+        print("No recruiting trials found near your location; showing trials in other locations.")
     for i, trial in enumerate(report.clinical_trials[:3], 1):
         print(f"\n{i}. {trial.title}")
         print(f"   Status: {trial.status or 'Unknown'}")
@@ -93,6 +103,7 @@ def display_report(report: Report):
     for comm in report.community_resources[:3]:
         print(f"\nFor {comm.condition}:")
         print(comm.resources)
+        print_sources(comm.sources)
     if not report.community_resources:
         print("Search for patient advocacy groups related to your conditions.")
 

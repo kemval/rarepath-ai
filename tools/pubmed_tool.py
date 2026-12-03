@@ -72,7 +72,6 @@ class PubMedTool:
         for article in ET.fromstring(xml_text).findall('.//PubmedArticle'):
             try:
                 title_elem = article.find('.//ArticleTitle')
-                abstract_elem = article.find('.//AbstractText')
                 pmid_elem = article.find('.//PMID')
                 year_elem = article.find('.//PubDate/Year')
                 pmid = pmid_elem.text if pmid_elem is not None else ""
@@ -87,7 +86,7 @@ class PubMedTool:
                 articles.append(Article(
                     pmid=pmid,
                     title=self._text(title_elem) or "No title",
-                    abstract=self._text(abstract_elem) or "No abstract available",
+                    abstract=self._abstract(article) or "No abstract available",
                     authors=authors,
                     year=year_elem.text if year_elem is not None else "Unknown",
                     url=f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/" if pmid else "",
@@ -96,6 +95,17 @@ class PubMedTool:
                 logger.warning("Skipping unparsable PubMed article: %s", e)
 
         return articles
+
+    @classmethod
+    def _abstract(cls, article) -> str:
+        """All abstract sections, keeping labels such as BACKGROUND or CONCLUSIONS"""
+        sections = []
+        for elem in article.findall('.//Abstract/AbstractText'):
+            text = cls._text(elem)
+            if text:
+                label = elem.get('Label')
+                sections.append(f"{label}: {text}" if label else text)
+        return "\n".join(sections)
 
     @staticmethod
     def _text(elem) -> str:
