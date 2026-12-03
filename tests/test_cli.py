@@ -1,5 +1,5 @@
 from cli import display_report
-from models import ClinicalTrial, Condition, Report, SearchWarnings, Source, SpecialistRecommendation, SymptomProfile
+from models import ClinicalTrial, Condition, Report, SearchWarnings, CommunityResources, Organization, ResearchCenter, SpecialistRecommendation, SymptomProfile
 
 
 def test_display_report_shows_diagnoses_and_warnings(capsys):
@@ -17,9 +17,9 @@ def test_display_report_shows_diagnoses_and_warnings(capsys):
 
     out = capsys.readouterr().out
     assert "1. Ehlers-Danlos Syndrome" in out
-    assert "Confidence: 85%" in out
+    assert "Strong match (score 85%)" in out
     assert "Why: Classic triad." in out
-    assert "Confidence: 40%" in out
+    assert "Possible match (score 40%)" in out
     assert "Clinical trials search failed" in out
 
 
@@ -29,8 +29,10 @@ def test_markdown_report_keeps_citations_sources_and_disclaimer():
         symptom_profile=SymptomProfile(primary_symptoms=["joint pain"], timeline="3 years"),
         potential_diagnoses=[Condition(name="Ehlers-Danlos Syndrome", confidence=0.85, pmids=["123"])],
         specialist_recommendations=[SpecialistRecommendation(
-            condition="Ehlers-Danlos Syndrome", recommendations="Genetics clinic",
-            sources=[Source(title="Clinic", url="https://example.org/clinic")])],
+            condition="Ehlers-Danlos Syndrome", primary_specialty="Geneticist", reason="It is genetic.",
+            centers=[ResearchCenter(name="Clinic", city="Boston", study_url="https://clinicaltrials.gov/study/NCT1")])],
+        community_resources=[CommunityResources(condition="Ehlers-Danlos Syndrome", organizations=[
+            Organization(name="EDS Society", url="https://www.ehlers-danlos.com/", description="Support")])],
         clinical_trials=[ClinicalTrial(nct_id="NCT1", title="EDS study", status="RECRUITING",
                                        url="https://clinicaltrials.gov/study/NCT1")],
         next_steps=["See a geneticist"], questions_for_doctor=["Is genetic testing needed?"],
@@ -38,12 +40,14 @@ def test_markdown_report_keeps_citations_sources_and_disclaimer():
 
     md = report.to_markdown()
 
-    assert "### 1. Ehlers-Danlos Syndrome (85%)" in md
+    assert "### 1. Ehlers-Danlos Syndrome (Strong match, score 85%)" in md
     assert "[PMID 123](https://pubmed.ncbi.nlm.nih.gov/123/)" in md
     assert "- **Timeline:** 3 years" in md
     assert "[EDS study](https://clinicaltrials.gov/study/NCT1)" in md
     assert "_No recruiting trials were found near you" in md
-    assert "Sources: [Clinic](https://example.org/clinic)" in md
+    assert "**See a Geneticist.** It is genetic." in md
+    assert "- [Clinic](https://clinicaltrials.gov/study/NCT1), Boston" in md
+    assert "- [EDS Society](https://www.ehlers-danlos.com/): Support" in md
     assert report.disclaimer in md
 
 
@@ -92,4 +96,4 @@ def test_markdown_flags_failed_sections():
 
     assert "_The clinical trials search failed" in md
     assert "_The specialists search failed" in md
-    assert "_The patient communities search failed" in md
+    assert "_The patient organizations search failed" in md

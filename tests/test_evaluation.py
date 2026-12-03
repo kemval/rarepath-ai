@@ -19,12 +19,12 @@ CASE = EvaluationCase(
 )
 
 
-def report(*names, warnings=SearchWarnings(), specialist="See a clinical geneticist"):
+def report(*names, warnings=SearchWarnings(), specialist="Clinical geneticist"):
     return Report(
         executive_summary="", symptom_profile=SymptomProfile(primary_symptoms=[]),
         potential_diagnoses=[Condition(name=n, confidence=0.5 + i / 10, pmids=["1"] if i == 1 else [])
                              for i, n in enumerate(names)],
-        specialist_recommendations=[SpecialistRecommendation(condition="x", recommendations=specialist)],
+        specialist_recommendations=[SpecialistRecommendation(condition="x", primary_specialty=specialist)],
         clinical_trials=[], next_steps=[], questions_for_doctor=[], warnings=warnings,
     )
 
@@ -60,7 +60,7 @@ def test_evaluate_case_finds_rank_confidence_and_citation():
 
 def test_evaluate_case_records_misses_and_failed_searches():
     result = evaluate_case(CASE, report("Marfan syndrome", warnings=SearchWarnings(trials_failed=True),
-                                        specialist="See a cardiologist"), seconds=5)
+                                        specialist="Cardiologist"), seconds=5)
 
     assert result.rank is None and result.confidence is None
     assert result.specialist_match is False

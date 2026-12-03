@@ -49,11 +49,6 @@ def section(title: str):
     print("-" * 80)
 
 
-def print_sources(sources):
-    for source in sources[:8]:
-        print(f"   Source: {source.title} - {source.url}")
-
-
 def display_report(report: Report):
     """Print the diagnostic report"""
     warnings = report.warnings
@@ -70,7 +65,7 @@ def display_report(report: Report):
         print("⚠️  Literature search failed; results are incomplete. Try again in a minute.")
     for i, diagnosis in enumerate(report.potential_diagnoses[:5], 1):
         print(f"\n{i}. {diagnosis.name}")
-        print(f"   Confidence: {diagnosis.confidence:.0%}")
+        print(f"   {diagnosis.likelihood} (score {diagnosis.confidence:.0%})")
         if diagnosis.rationale:
             print(f"   Why: {diagnosis.rationale}")
         if diagnosis.matching_symptoms:
@@ -86,9 +81,13 @@ def display_report(report: Report):
     if warnings.specialists_failed:
         print("⚠️  Specialist search failed. Try again in a minute.")
     for spec in report.specialist_recommendations[:5]:
-        print(f"\nFor {spec.condition}:")
-        print(spec.recommendations)
-        print_sources(spec.sources)
+        print(f"\nFor {spec.condition}: see a {spec.primary_specialty}. {spec.reason}".rstrip())
+        if spec.secondary_specialties:
+            print(f"   Also involved: {', '.join(spec.secondary_specialties)}")
+        for center in spec.centers:
+            print(f"   • {center.name} ({', '.join(p for p in (center.city, center.country) if p)}) - {center.study_url}")
+        if spec.centers_search_url:
+            print(f"   More study sites: {spec.centers_search_url}")
     if not report.specialist_recommendations:
         print("Consult with your primary care physician for specialist referrals.")
 
@@ -107,13 +106,17 @@ def display_report(report: Report):
     if not report.clinical_trials:
         print("No active clinical trials found at this time.")
 
-    section("🤝 PATIENT COMMUNITY RESOURCES")
+    section("🤝 PATIENT ORGANIZATIONS")
     if warnings.communities_failed:
-        print("⚠️  Community search failed. Try again in a minute.")
+        print("⚠️  Patient organizations search failed. Try again in a minute.")
     for comm in report.community_resources[:3]:
         print(f"\nFor {comm.condition}:")
-        print(comm.resources)
-        print_sources(comm.sources)
+        for org in comm.organizations:
+            print(f"   • {org.name} - {org.url}")
+            if org.description:
+                print(f"     {org.description}")
+    if report.community_resources:
+        print("\n(Suggested by AI; every website was checked to exist.)")
     if not report.community_resources:
         print("Search for patient advocacy groups related to your conditions.")
 

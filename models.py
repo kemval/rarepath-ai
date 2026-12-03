@@ -35,7 +35,9 @@ class Condition(BaseModel):
     matching_symptoms: List[str] = Field(default_factory=list, description="Patient symptoms this condition explains")
     diagnostic_tests: List[str] = Field(default_factory=list, description="Tests that would confirm or rule it out")
     evidence: str = Field("", description="Supporting evidence from the articles")
-    rationale: str = Field("", description="Why this diagnosis fits the patient's presentation")
+    rationale: str = Field("", description=(
+        "1-2 plain-language sentences for the patient, addressing them as 'you', on why this condition "
+        "fits their symptoms; no medical jargon"))
     additional_symptoms_to_check: List[str] = Field(
         default_factory=list,
         description="Symptoms that, if present, would make this diagnosis more likely",
@@ -49,6 +51,18 @@ class Condition(BaseModel):
     def pubmed_urls(self) -> List[str]:
         return [f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/" for pmid in self.pmids]
 
+    @property
+    def likelihood(self) -> str:
+        """
+        How well the condition fits, in words. The model's score is not a
+        probability of having the disease, so it is not shown on its own.
+        """
+        if self.confidence >= 0.7:
+            return "Strong match"
+        if self.confidence >= 0.4:
+            return "Possible match"
+        return "Weaker match"
+
 
 class ConditionList(BaseModel):
     conditions: List[Condition]
@@ -57,8 +71,19 @@ class ConditionList(BaseModel):
 class SpecialtyInfo(BaseModel):
     primary_specialty: str = Field(description="Specialist type that usually diagnoses the condition, e.g. Geneticist")
     secondary_specialties: List[str] = Field(default_factory=list)
-    key_qualifications: List[str] = Field(default_factory=list)
-    search_terms: List[str] = Field(default_factory=list)
+    reason: str = Field("", description="One plain-language sentence: why this specialist")
+    what_to_look_for: List[str] = Field(
+        default_factory=list, description="What makes a specialist a good fit, e.g. experience with the condition")
+
+
+class Organization(BaseModel):
+    name: str
+    url: str = Field(description="Official homepage")
+    description: str = Field("", description="One sentence: what it offers patients")
+
+
+class OrganizationList(BaseModel):
+    organizations: List[Organization]
 
 
 class TextList(BaseModel):
@@ -86,24 +111,26 @@ class ClinicalTrial(BaseModel):
     url: str = ""
 
 
-class Source(BaseModel):
-    """A web page Google Search grounding used for an answer"""
-    title: str
-    url: str
+class ResearchCenter(BaseModel):
+    """A hospital or clinic running a study on the condition, from ClinicalTrials.gov"""
+    name: str
+    city: str = ""
+    country: str = ""
+    study_url: str = ""
 
 
 # --- Report ------------------------------------------------------------------
 
-class SpecialistRecommendation(BaseModel):
+class SpecialistRecommendation(SpecialtyInfo):
     condition: str
-    recommendations: str
-    sources: List[Source] = Field(default_factory=list)
+    centers: List[ResearchCenter] = Field(default_factory=list)
+    centers_search_url: str = ""  # ClinicalTrials.gov search with every study site
 
 
 class CommunityResources(BaseModel):
+    """Patient organizations suggested by Gemini whose websites were checked to exist"""
     condition: str
-    resources: str
-    sources: List[Source] = Field(default_factory=list)
+    organizations: List[Organization]
 
 
 class SearchWarnings(BaseModel):
@@ -150,7 +177,7 @@ class Report(BaseModel):
         if self.warnings.conditions_failed:
             lines.append("_The literature search failed; this list is incomplete._")
         for i, condition in enumerate(self.potential_diagnoses, 1):
-            lines += ["", f"### {i}. {condition.name} ({condition.confidence:.0%})"]
+            lines += ["", f"### {i}. {condition.name} ({condition.likelihood}, score {condition.confidence:.0%})"]
             if condition.rationale:
                 lines += ["", condition.rationale]
             for label, items in (("Matching symptoms", condition.matching_symptoms),
@@ -169,20 +196,30 @@ class Report(BaseModel):
             lines.append("_No recruiting trials were found near you; these are in other locations._\n")
         lines += [f"- [{t.title}]({t.url}) ({t.nct_id}, {t.status})" for t in self.clinical_trials]
 
-        sections = (
-            ("Specialists", self.warnings.specialists_failed,
-             [(s.condition, s.recommendations, s.sources) for s in self.specialist_recommendations]),
-            ("Patient communities", self.warnings.communities_failed,
-             [(c.condition, c.resources, c.sources) for c in self.community_resources]),
-        )
-        for title, failed, entries in sections:
-            lines += ["", f"## {title}"]
-            if failed:
-                lines += ["", f"_The {title.lower()} search failed; this section may be incomplete._"]
-            for condition, text, sources in entries:
-                lines += ["", f"### {condition}", "", text]
-                if sources:
-                    lines.append("\nSources: " + ", ".join(f"[{src.title}]({src.url})" for src in sources))
+        lines += ["", "## Specialists"]
+        if self.warnings.specialists_failed:
+            lines += ["", "_The specialists search failed; this section may be incomplete._"]
+        for spec in self.specialist_recommendations:
+            lines += ["", f"### {spec.condition}", "", f"**See a {spec.primary_specialty}.** {spec.reason}".rstrip()]
+            if spec.secondary_specialties:
+                lines.append(f"- **Also involved:** {', '.join(spec.secondary_specialties)}")
+            if spec.what_to_look_for:
+                lines.append(f"- **What to look for:** {'; '.join(spec.what_to_look_for)}")
+            if spec.centers:
+                lines += ["", "Centers near you with studies on this condition:"]
+                lines += [f"- [{c.name}]({c.study_url}), {', '.join(p for p in (c.city, c.country) if p)}"
+                          for c in spec.centers]
+            if spec.centers_search_url:
+                lines.append(f"\n[All study sites on ClinicalTrials.gov]({spec.centers_search_url})")
+
+        lines += ["", "## Patient organizations"]
+        if self.warnings.communities_failed:
+            lines += ["", "_The patient organizations search failed; this section may be incomplete._"]
+        for community in self.community_resources:
+            lines += ["", f"### {community.condition}", ""]
+            lines += [f"- [{o.name}]({o.url}): {o.description}".rstrip(": ") for o in community.organizations]
+        if self.community_resources:
+            lines += ["", "_Suggested by AI; every website was checked to exist._"]
 
         lines += ["", "## Next steps", ""] + [f"- {step}" for step in self.next_steps]
         lines += ["", "## Questions for your doctor", ""] + [f"- {q}" for q in self.questions_for_doctor]

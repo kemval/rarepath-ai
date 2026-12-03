@@ -6,7 +6,7 @@ ClinicalTrials.gov, so the real HTTP code (params, status errors) runs.
 import aiohttp
 import pytest
 from aiohttp import web
-from aiohttp.test_utils import TestServer
+from aiohttp.test_utils import TestServer, unused_port
 
 from config import Config
 from models import Article
@@ -32,8 +32,10 @@ STUDY = {'protocolSection': {
     'identificationModule': {'nctId': "NCT01", 'briefTitle': "EDS study"},
     'statusModule': {'overallStatus': "RECRUITING"},
     'contactsLocationsModule': {'locations': [
-        {'city': "Boston", 'state': "Massachusetts", 'country': "United States"},
-        {'city': "Madrid", 'country': "Spain"},
+        {'facility': "Boston Children's Hospital", 'city': "Boston", 'state': "Massachusetts",
+         'country': "United States"},
+        {'facility': "Hospital La Paz", 'city': "Madrid", 'country': "Spain"},
+        {'facility': "Hospital Clínic", 'city': "Barcelona", 'country': "Spain"},
     ]},
 }}
 
@@ -151,7 +153,7 @@ async def test_clinical_trials_parses_studies_and_sends_location(trials, server)
 
     assert trial.nct_id == "NCT01"
     assert trial.status == "RECRUITING"
-    assert trial.locations == ["Boston, Massachusetts, United States", "Madrid, Spain"]
+    assert trial.locations == ["Boston, Massachusetts, United States", "Madrid, Spain", "Barcelona, Spain"]
     assert trial.url == "https://clinicaltrials.gov/study/NCT01"
     (_, near), (_, anywhere) = server['requests']
     assert near['query.locn'] == "Spain" and near['filter.overallStatus'] == "RECRUITING"
@@ -164,3 +166,53 @@ async def test_clinical_trials_http_error_is_raised(trials, server):
     with pytest.raises(aiohttp.ClientResponseError):
         await trials.search("Ehlers-Danlos Syndrome")
     assert len(server['requests']) == Config.MAX_RETRIES + 1  # 503 is retried
+
+
+async def test_research_centers_near_the_patient_come_first(trials, server):
+    centers = await trials.find_centers("Ehlers-Danlos Syndrome", "Madrid, Spain")
+
+    assert [c.name for c in centers] == ["Hospital La Paz", "Hospital Clínic"]  # Boston is not in Spain
+    assert centers[0].study_url == "https://clinicaltrials.gov/study/NCT01"
+    (_, params), = server['requests']
+    assert params['query.locn'] == "Spain" and 'filter.overallStatus' not in params
+
+
+def test_search_page_url_is_encoded():
+    assert ClinicalTrialsTool.search_page_url("Ehlers-Danlos Syndrome", "Madrid, Spain") == (
+        "https://clinicaltrials.gov/search?cond=Ehlers-Danlos+Syndrome&locStr=Madrid%2C+Spain"
+    )
+
+
+async def test_link_check_keeps_live_sites_and_drops_missing_ones():
+    from utils.links import reachable
+
+    def respond(status):
+        async def handler(request):
+            if status == 302:
+                raise web.HTTPFound("/ok")
+            return web.Response(status=status)
+        return handler
+
+    app = web.Application()
+    for path, status in {"/ok": 200, "/blocked": 403, "/gone": 404, "/broken": 503, "/moved": 302}.items():
+        app.router.add_get(path, respond(status))
+
+    async with TestServer(app) as live:
+        base = str(live.make_url("")).rstrip("/")
+        closed = f"http://127.0.0.1:{unused_port()}/"
+        urls = [f"{base}/ok", f"{base}/blocked", f"{base}/gone", f"{base}/broken", f"{base}/moved",
+                closed, "not a url"]
+
+        alive = await reachable(urls)
+
+    assert alive == {f"{base}/ok", f"{base}/blocked", f"{base}/moved"}
+
+
+@pytest.mark.parametrize("condition, term", [
+    ("Ehlers-Danlos Syndrome (Hypermobile Type / EDS-HT)", "Ehlers-Danlos Syndrome"),
+    ("Joint Hypermobility Syndrome / Hypermobility Spectrum Disorders", "Joint Hypermobility Syndrome"),
+    ("Marfan syndrome", "Marfan syndrome"),
+])
+def test_condition_names_are_simplified_for_clinicaltrials_gov(condition, term):
+    from tools.clinical_trials_tool import search_term
+    assert search_term(condition) == term

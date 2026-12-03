@@ -93,7 +93,9 @@ Timeline: {symptoms.timeline}
 Severity: {symptoms.severity}
 Family History: {symptoms.family_history}
 
-Write in clear, compassionate language suitable for both the patient and their doctors."""
+Write it for the patient, addressing them as "you", in plain, warm language a non-medical reader
+understands. Avoid jargon; if a medical term is needed, explain it in a few words. Do not state a
+diagnosis: say what is worth looking into and with whom."""
 
         return (await generate_text(self.client, prompt)).strip()
 
@@ -111,7 +113,7 @@ Potential Conditions:
 {candidates}
 
 Return the same conditions, keeping their names and PMIDs, ordered from most to least likely. For each:
-1. Explain why the diagnosis fits the patient's presentation
+1. Explain in 1-2 plain-language sentences, addressing the patient as "you", why it fits their symptoms
 2. List the key diagnostic tests needed to confirm or rule it out
 3. Give a confidence score from 0.0 to 1.0
 4. List additional symptoms that would increase confidence"""

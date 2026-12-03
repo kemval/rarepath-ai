@@ -3,7 +3,7 @@
 
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Streamlit](https://img.shields.io/badge/Streamlit-1.45+-FF4B4B.svg)](https://streamlit.io)
+[![Streamlit](https://img.shields.io/badge/Streamlit-1.68+-FF4B4B.svg)](https://streamlit.io)
 
 A multi-agent AI system that helps patients with undiagnosed conditions navigate their diagnostic journey by aggregating symptoms, searching medical literature, finding specialists, and connecting with clinical trials.
 
@@ -39,8 +39,8 @@ patient description
   → Literature Search       PubMed queries in parallel → conditions citing PMIDs
   → in parallel:
       Trial Matcher         ClinicalTrials.gov, recruiting, near the patient first
-      Specialist Finder     Gemini with Google Search grounding, with sources
-      Community Connector   Gemini with Google Search grounding, with sources
+      Specialist Finder     which specialist to see + real study sites near the patient
+      Community Connector   patient organizations, keeping only those whose website exists
   → History Compiler        summary, next steps, questions for the doctor
   → Report                  shown in Streamlit / CLI, exportable as Markdown
 ```
@@ -49,8 +49,8 @@ The **orchestrator** (`agents/orchestrator.py`) runs this flow. Only the symptom
 
 ### Tools & APIs
 - **PubMed/NCBI E-utilities**: medical literature search (requests spaced to respect NCBI's per-IP limit)
-- **ClinicalTrials.gov API v2**: recruiting trials by condition and location
-- **Google Search grounding** in Gemini: specialists and patient communities, with the source pages
+- **ClinicalTrials.gov API v2**: recruiting trials by condition and location, and centers with studies on the condition
+- **Link checking**: organizations suggested by Gemini are kept only if their website answers, which filters out invented ones
 - **Gemini** (`gemini-3.8-flash` by default, set `GEMINI_MODEL` to change it): every agent, with structured JSON output validated by Pydantic (`models.py`)
 
 ### Key Features
@@ -145,7 +145,7 @@ No results are published yet: run the evaluation with your own API key and recor
 - A small, synthetic case set: a useful check for regressions, not a measure of clinical accuracy
 - Results depend on the quality and detail of the patient's description
 - Gemini output varies between runs and models, so compare runs made with the same model
-- Specialist and community information is limited to what Google Search finds
+- Specialist centers are study sites from ClinicalTrials.gov, not a full directory of doctors; organizations come from Gemini's knowledge, so newer or local groups may be missing
 - This is not a diagnostic tool; see the disclaimer below
 
 ## 🤝 Contributing

@@ -12,7 +12,7 @@ import pytest
 from yarl import URL
 from google.genai import types
 
-from models import Article, ClinicalTrial
+from models import Article, ClinicalTrial, ResearchCenter
 
 # Each route is matched against the prompt text; the first match answers.
 ROUTES = {
@@ -31,9 +31,14 @@ ROUTES = {
          "matching_symptoms": ["joint hypermobility"], "diagnostic_tests": ["genetic testing"]},
         {"name": "Marfan Syndrome", "confidence": 0.4},
     ]})),
-    "specialty": ("Identify the types of medical specialists", '{"primary_specialty": "Geneticist"}'),
-    "specialists": ("Find medical specialists and treatment centers", "Genetics clinic at an academic medical center"),
-    "communities": ("Find patient support communities", "The Ehlers-Danlos Society - ehlers-danlos.com"),
+    "specialty": ("Identify the medical specialists", json.dumps({
+        "primary_specialty": "Geneticist", "secondary_specialties": ["Rheumatologist"],
+        "reason": "EDS is a genetic connective tissue disorder.",
+    })),
+    "communities": ("patient organizations or support groups", json.dumps({"organizations": [
+        {"name": "The Ehlers-Danlos Society", "url": "https://www.ehlers-danlos.com/", "description": "Global support"},
+        {"name": "Invented EDS Group", "url": "https://invented.example/", "description": "Does not exist"},
+    ]})),
     "summary": ("Create a concise executive summary", "Patient with hypermobility and skin fragility."),
     "analysis": ("Analyze these potential rare disease diagnoses", json.dumps({"conditions": [
         {"name": "Ehlers-Danlos Syndrome", "confidence": 0.8, "rationale": "Classic triad."},
@@ -80,11 +85,6 @@ class FakeGemini:
                 raise error
 
         candidate = {"content": {"role": "model", "parts": [{"text": self.responses.get(route, ROUTES[route][1])}]}}
-        if config and config.get("tools"):
-            candidate["grounding_metadata"] = {"grounding_chunks": [
-                {"web": {"uri": f"https://example.org/{route}", "title": f"{route} source"}},
-                {"web": {"uri": f"https://example.org/{route}", "title": "duplicate"}},
-            ]}
         return types.GenerateContentResponse.model_validate({"candidates": [candidate]})
 
 
@@ -92,6 +92,14 @@ PUBMED_ARTICLES = [
     Article(pmid="1", title="Hypermobile EDS review", abstract="Joint hypermobility and skin findings.",
             year="2023", url="https://pubmed.ncbi.nlm.nih.gov/1/"),
 ]
+
+CENTERS = [
+    ResearchCenter(name="Boston Children's Hospital", city="Boston", country="United States",
+                   study_url="https://clinicaltrials.gov/study/NCT00000001"),
+]
+
+# Websites the fake link checker treats as existing
+LIVE_URLS = {"https://www.ehlers-danlos.com/"}
 
 TRIALS = [
     ClinicalTrial(nct_id="NCT00000001", title="EDS natural history", status="RECRUITING",
@@ -147,6 +155,14 @@ def orchestrator(gemini, monkeypatch, tmp_path):
     async def trials_search(condition, max_results=10, location=""):
         return list(TRIALS)
 
+    async def find_centers(condition, location, max_centers=5):
+        return list(CENTERS)
+
+    async def link_checker(urls):
+        return {url for url in urls if url in LIVE_URLS}
+
     monkeypatch.setattr(orch.pubmed_tool, "search", pubmed_search)
     monkeypatch.setattr(orch.trials_tool, "search", trials_search)
+    monkeypatch.setattr(orch.trials_tool, "find_centers", find_centers)
+    orch.community_agent.link_checker = link_checker
     return orch

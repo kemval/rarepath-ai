@@ -57,7 +57,9 @@ def evaluate_case(case: EvaluationCase, report: Report, seconds: float) -> CaseR
     conditions = report.potential_diagnoses
     rank = next((i for i, c in enumerate(conditions, 1) if matches(c.name, case.aliases)), None)
     correct = conditions[rank - 1] if rank else None
-    specialist_text = " ".join(s.recommendations for s in report.specialist_recommendations).casefold()
+    specialist_text = " ".join(
+        " ".join([s.primary_specialty, *s.secondary_specialties]) for s in report.specialist_recommendations
+    ).casefold()
 
     return CaseResult(
         case_id=case.id,

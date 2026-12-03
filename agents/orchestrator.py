@@ -39,7 +39,7 @@ class RarePathOrchestrator:
         self.symptom_agent = SymptomAggregatorAgent(self.client)
         self.literature_agent = LiteratureSearchAgent(self.client, self.pubmed_tool)
         self.trial_matcher = TrialMatcherAgent(self.trials_tool)
-        self.specialist_agent = SpecialistFinderAgent(self.client)
+        self.specialist_agent = SpecialistFinderAgent(self.client, self.trials_tool)
         self.community_agent = CommunityConnectorAgent(self.client)
         self.history_agent = HistoryCompilerAgent(self.client)
 
@@ -101,15 +101,16 @@ class RarePathOrchestrator:
                     [], warnings, "specialists_failed"),
                 self._attempt(
                     "communities_search",
-                    self.community_agent.find_communities(conditions),
+                    self.community_agent.find_communities(conditions, patient_location),
                     [], warnings, "communities_failed"),
             )
             self.memory_bank.store_session(session_id, {
                 'conditions': [c.model_dump() for c in conditions],
                 'trials': [t.model_dump() for t in trials],
             })
-            progress(f"✓ Found {len(trials)} clinical trials, {len(specialists)} specialist "
-                     f"recommendations and {len(communities)} community resources")
+            organizations = sum(len(c.organizations) for c in communities)
+            progress(f"✓ Found {len(trials)} clinical trials, specialists for {len(specialists)} "
+                     f"conditions and {organizations} patient organizations")
 
             progress("📊 Compiling your report...")
             report = await self.history_agent.compile_report(symptoms, conditions, specialists, trials)

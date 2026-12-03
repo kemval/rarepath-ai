@@ -8,14 +8,13 @@ decide whether a failure is fatal or can degrade gracefully.
 
 import asyncio
 import weakref
-from typing import List, Optional, Tuple, Type, TypeVar
+from typing import Optional, Type, TypeVar
 
 from google import genai
 from google.genai import types
 from pydantic import BaseModel
 
 from config import Config
-from models import Source
 from utils.retry_utils import async_retry_with_backoff
 
 T = TypeVar("T", bound=BaseModel)
@@ -55,23 +54,6 @@ async def _generate(client: genai.Client, prompt: str, config: Optional[dict] = 
 async def generate_text(client: genai.Client, prompt: str) -> str:
     """Generate free text."""
     return (await _generate(client, prompt)).text
-
-
-async def generate_grounded(client: genai.Client, prompt: str) -> Tuple[str, List[Source]]:
-    """Generate text grounded with Google Search, with the web pages it relied on."""
-    response = await _generate(client, prompt, {'tools': [{'google_search': {}}]})
-    return response.text, _grounding_sources(response)
-
-
-def _grounding_sources(response: types.GenerateContentResponse) -> List[Source]:
-    sources = {}
-    for candidate in response.candidates or []:
-        metadata = candidate.grounding_metadata
-        for chunk in (metadata.grounding_chunks or []) if metadata else []:
-            web = chunk.web
-            if web and web.uri and web.uri not in sources:
-                sources[web.uri] = Source(title=web.title or web.domain or web.uri, url=web.uri)
-    return list(sources.values())
 
 
 async def generate_structured(client: genai.Client, prompt: str, schema: Type[T]) -> T:

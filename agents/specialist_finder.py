@@ -1,17 +1,25 @@
+import logging
 from typing import List
 
 from google import genai
 
 from models import Condition, SpecialistRecommendation, SpecialtyInfo
+from tools.clinical_trials_tool import ClinicalTrialsTool
 from utils.gather import gather_partial
-from utils.llm import generate_grounded, generate_structured
+from utils.llm import generate_structured
+
+logger = logging.getLogger("rarepath.specialist_finder")
 
 
 class SpecialistFinderAgent:
-    """Agent that finds medical specialists for suspected conditions"""
+    """
+    Which specialist to see for each suspected condition, and real centers
+    near the patient with experience of it (study sites on ClinicalTrials.gov).
+    """
 
-    def __init__(self, client: genai.Client):
+    def __init__(self, client: genai.Client, trials_tool: ClinicalTrialsTool):
         self.client = client
+        self.trials_tool = trials_tool
 
     async def find_specialists(
         self,
@@ -19,9 +27,7 @@ class SpecialistFinderAgent:
         location: str = "United States"
     ) -> List[SpecialistRecommendation]:
         """
-        Find specialists who treat the top suspected conditions.
-
-        Conditions are searched concurrently. A failure for one condition is
+        Conditions are handled concurrently. A failure for one condition is
         logged and skipped; if every condition fails, the error is raised so
         the orchestrator can report it.
         """
@@ -30,37 +36,26 @@ class SpecialistFinderAgent:
         return await gather_partial((self._find_for(name, location) for name in names), "Specialist search")
 
     async def _find_for(self, condition_name: str, location: str) -> SpecialistRecommendation:
-        specialty_info = await self._get_specialty_info(condition_name)
-        text, sources = await self._search_specialists(specialty_info, condition_name, location)
-        return SpecialistRecommendation(condition=condition_name, recommendations=text, sources=sources)
+        specialty = await self._get_specialty_info(condition_name)
+        try:
+            centers = await self.trials_tool.find_centers(condition_name, location)
+        except Exception as e:  # the specialty advice is still useful without centers
+            logger.warning(f"Research centers search failed for {condition_name}: {e}")
+            centers = []
+        return SpecialistRecommendation(
+            condition=condition_name,
+            centers=centers,
+            centers_search_url=self.trials_tool.search_page_url(condition_name, location),
+            **specialty.model_dump(),
+        )
 
     async def _get_specialty_info(self, condition_name: str) -> SpecialtyInfo:
         """Ask which specialties diagnose and treat the condition"""
-        specialist_prompt = f"""A patient has suspected {condition_name}.
+        prompt = f"""A patient has suspected {condition_name}.
 
-Identify the types of medical specialists who typically diagnose and treat {condition_name}:
-1. Primary specialist type (e.g., "Geneticist", "Rheumatologist", "Cardiologist")
-2. Secondary specialist types that may be involved
-3. What to look for in a specialist (experience, certifications, research focus)
-4. Search terms to find these specialists"""
-        return await generate_structured(self.client, specialist_prompt, SpecialtyInfo)
-
-    async def _search_specialists(self, specialty_info: SpecialtyInfo, condition: str, location: str):
-        """Search for specialists using Gemini with Google Search grounding"""
-        primary_specialty = specialty_info.primary_specialty
-
-        search_prompt = f"""Find medical specialists and treatment centers for {condition} in {location}.
-
-Focus on finding:
-- Major medical centers with {primary_specialty} departments
-- Individual specialists with {condition} expertise
-- Academic medical centers doing research on {condition}
-
-Provide top 5 results with:
-- Name of doctor/center
-- Location
-- Specialty focus
-- Contact information (if available)
-- Why they're relevant for {condition}"""
-
-        return await generate_grounded(self.client, search_prompt)
+Identify the medical specialists who typically diagnose and treat {condition_name}:
+1. The primary specialist type to see first (e.g., "Geneticist", "Rheumatologist")
+2. Other specialists that may be involved
+3. In one plain-language sentence, why the primary specialist is the right one
+4. Up to 3 things to look for when choosing a specialist"""
+        return await generate_structured(self.client, prompt, SpecialtyInfo)

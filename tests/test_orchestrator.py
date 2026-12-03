@@ -3,7 +3,7 @@ import pytest
 
 from agents.history_compiler import DEFAULT_NEXT_STEPS
 from config import Config
-from models import Article, ConditionList, Report, SearchWarnings, SymptomProfile
+from models import Article, ConditionList, OrganizationList, Report, SearchWarnings, SymptomProfile
 
 RATE_LIMITED = Exception("429 RESOURCE_EXHAUSTED")
 
@@ -21,8 +21,10 @@ async def test_full_journey_builds_report(orchestrator):
     top = report.potential_diagnoses[0]
     assert (top.name, top.confidence, top.rationale) == ("Ehlers-Danlos Syndrome", 0.8, "Classic triad.")
     assert report.clinical_trials[0].nct_id == "NCT00000001"
-    assert report.specialist_recommendations[0].recommendations
-    assert report.community_resources[0].resources
+    specialist = report.specialist_recommendations[0]
+    assert (specialist.primary_specialty, specialist.secondary_specialties) == ("Geneticist", ["Rheumatologist"])
+    assert specialist.centers[0].name == "Boston Children's Hospital"
+    assert specialist.centers_search_url.startswith("https://clinicaltrials.gov/search?cond=Ehlers-Danlos")
     assert report.next_steps == ["See a geneticist"]
     assert report.questions_for_doctor == ["Is genetic testing needed?"]
     assert report.trials_near_location is True
@@ -50,11 +52,28 @@ async def test_literature_analysis_gets_each_article_once_with_full_abstract(orc
     assert "CONCLUSIONS: end" in prompt
 
 
-async def test_grounded_answers_keep_their_web_sources(orchestrator):
+async def test_organizations_with_unreachable_websites_are_dropped(orchestrator):
     report = await run(orchestrator)
 
-    assert [s.url for s in report.specialist_recommendations[0].sources] == ["https://example.org/specialists"]
-    assert report.community_resources[0].sources[0].title == "communities source"
+    assert [o.name for o in report.community_resources[0].organizations] == ["The Ehlers-Danlos Society"]
+
+
+async def test_specialty_advice_survives_a_failed_centers_search(orchestrator, monkeypatch):
+    async def down(condition, location, max_centers=5):
+        raise aiohttp.ClientConnectionError("ClinicalTrials.gov unreachable")
+    monkeypatch.setattr(orchestrator.trials_tool, "find_centers", down)
+
+    report = await run(orchestrator)
+
+    assert report.warnings.specialists_failed is False
+    assert report.specialist_recommendations[0].primary_specialty == "Geneticist"
+    assert report.specialist_recommendations[0].centers == []
+
+
+async def test_no_call_needs_google_search(orchestrator, gemini):
+    await run(orchestrator)
+
+    assert not any(config.get("tools") for config in gemini.configs.values())
 
 
 async def test_gemini_calls_use_schema_and_system_instruction(orchestrator, gemini):
@@ -62,7 +81,7 @@ async def test_gemini_calls_use_schema_and_system_instruction(orchestrator, gemi
 
     assert gemini.configs["symptoms"]["response_schema"] is SymptomProfile
     assert gemini.configs["articles"]["response_schema"] is ConditionList
-    assert gemini.configs["specialists"]["tools"] == [{'google_search': {}}]
+    assert gemini.configs["communities"]["response_schema"] is OrganizationList
     assert all(config["system_instruction"] == Config.SYSTEM_PROMPT for config in gemini.configs.values())
 
 
@@ -132,7 +151,7 @@ async def test_symptom_failure_aborts_journey(orchestrator, gemini):
 
 
 async def test_specialists_tolerate_one_failing_condition(orchestrator, gemini):
-    gemini.fail("specialists", RATE_LIMITED, only_if="Marfan")
+    gemini.fail("specialty", RATE_LIMITED, only_if="Marfan")
 
     report = await run(orchestrator)
 
@@ -141,7 +160,7 @@ async def test_specialists_tolerate_one_failing_condition(orchestrator, gemini):
 
 
 async def test_specialists_failing_for_every_condition_is_reported(orchestrator, gemini):
-    gemini.fail("specialists", RATE_LIMITED)
+    gemini.fail("specialty", RATE_LIMITED)
 
     report = await run(orchestrator)
 
@@ -202,3 +221,9 @@ async def test_precomputed_symptoms_are_not_analyzed_again(orchestrator, gemini)
 
     assert gemini.calls["symptoms"] == 1
     assert report.symptom_profile == symptoms
+
+
+async def test_each_organization_is_listed_once(orchestrator):
+    report = await run(orchestrator)  # both conditions get the same organizations from the fake
+
+    assert [c.condition for c in report.community_resources] == ["Ehlers-Danlos Syndrome"]

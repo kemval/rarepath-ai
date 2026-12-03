@@ -12,7 +12,7 @@ from streamlit.testing.v1 import AppTest
 
 from agents.orchestrator import RarePathOrchestrator
 from config import Config
-from models import Condition, Report, Source, SpecialistRecommendation, SymptomProfile
+from models import Condition, Report, ResearchCenter, SpecialistRecommendation, SymptomProfile
 
 APP = Path(__file__).resolve().parent.parent / "app_streamlit.py"
 SYMPTOMS = "Chronic joint pain, hypermobility and very stretchy skin for three years."
@@ -44,15 +44,16 @@ def journeys(monkeypatch, tmp_path):
         calls.append(SimpleNamespace(
             orchestrator=self, session_id=session_id, patient_input=patient_input, symptoms=symptoms))
         if calls.should_fail:
-            raise RuntimeError("Gemini is unavailable")
+            raise RuntimeError("503 UNAVAILABLE. The model is overloaded.")
         on_progress("🔍 Searching medical literature...")
         return Report(
             executive_summary=f"Report for {session_id}",
             symptom_profile=symptoms or SymptomProfile(primary_symptoms=["joint pain"]),
             potential_diagnoses=[Condition(name="Ehlers-Danlos Syndrome", confidence=0.8, pmids=["123"])],
             specialist_recommendations=[SpecialistRecommendation(
-                condition="Ehlers-Danlos Syndrome", recommendations="Genetics clinic",
-                sources=[Source(title="Clinic page", url="https://example.org/clinic")],
+                condition="Ehlers-Danlos Syndrome", primary_specialty="Geneticist",
+                centers=[ResearchCenter(name="Hospital La Paz", city="Madrid",
+                                        study_url="https://clinicaltrials.gov/study/NCT01")],
             )],
             clinical_trials=[],
             next_steps=["See a geneticist"], questions_for_doctor=[],
@@ -68,15 +69,19 @@ def new_session() -> AppTest:
     return AppTest.from_file(str(APP), default_timeout=30)
 
 
-def describe_symptoms(app: AppTest) -> AppTest:
-    app.run()
-    app.text_area[0].input(SYMPTOMS)
-    app.button[0].click()
+def click(app: AppTest, label: str) -> AppTest:
+    next(b for b in app.button if b.label == label).click()
     return app.run()
 
 
+def describe_symptoms(app: AppTest) -> AppTest:
+    app.run()
+    app.text_area[0].input(SYMPTOMS)
+    return click(app, "Analyze my symptoms")
+
+
 def question_fields(app: AppTest):
-    return [field for field in app.text_input if field.label != "Your Location"]
+    return [field for field in app.text_input if field.label != "Your location"]
 
 
 def submit_follow_up(app: AppTest, answers=(), skip=False) -> AppTest:
@@ -100,10 +105,11 @@ def test_each_session_gets_its_own_orchestrator_and_session_id(journeys):
     assert a.orchestrator is not b.orchestrator
     assert a.session_id != b.session_id and "default" not in (a.session_id, b.session_id)
     assert first.session_state.results.executive_summary == f"Report for {a.session_id}"
-    assert any(f"Report for {a.session_id}" in i.value for i in first.info)  # report rendered
     shown = "\n".join(m.value for m in first.markdown)
+    assert f"Report for {a.session_id}" in shown  # report rendered
     assert "[PMID 123](https://pubmed.ncbi.nlm.nih.gov/123/)" in shown
-    assert "[Clinic page](https://example.org/clinic)" in shown
+    assert "[Hospital La Paz](https://clinicaltrials.gov/study/NCT01)" in shown
+    assert "See a Geneticist" in shown
 
 
 def test_follow_up_questions_are_asked_before_the_search(journeys):
@@ -145,7 +151,7 @@ def test_report_can_be_downloaded_as_markdown(journeys):
     app = start_analysis(new_session())
 
     download = app.get("download_button")[0]
-    assert download.proto.label == "📄 Download report (Markdown)"
+    assert download.proto.label == "Download report"
 
 
 def test_usage_limit_blocks_new_journeys(journeys, monkeypatch):
@@ -163,10 +169,39 @@ def test_failed_analysis_shows_error_and_start_over_does_not_rerun_it(journeys):
     journeys.should_fail = True
     app = start_analysis(new_session())
 
-    assert any("Gemini is unavailable" in e.value for e in app.error)
+    assert any("very busy" in e.value for e in app.error)  # plain-language message
+    assert "503 UNAVAILABLE" in app.code[0].value  # technical details kept
     assert len(journeys) == 1
 
-    app.button[0].click().run()  # "Start over"
+    click(app, "Start over")
 
     assert len(journeys) == 1  # no second, quota-consuming analysis
-    assert app.text_area[0].label == "Enter your symptoms here:"
+    assert app.text_area[0].value == SYMPTOMS  # description kept for another try
+
+
+def test_example_fills_the_description(journeys):
+    app = new_session()
+    app.run()
+
+    app.button_group[0].set_value("Racing heart when standing").run()
+
+    assert "heart races" in app.text_area[0].value
+    assert app.button_group[0].value is None  # ready to pick another example
+
+
+def test_location_is_used_for_the_search(journeys):
+    app = new_session()
+    app.run()
+    app.text_input[0].input("Madrid, Spain")
+    app = submit_follow_up(describe_symptoms(app), skip=True)
+
+    shown = "\n".join(m.value for m in app.markdown)
+    assert "Centers in Spain" in shown
+
+
+def test_conditions_show_a_match_label_not_a_bare_percentage(journeys):
+    app = start_analysis(new_session())
+
+    shown = "\n".join(m.value for m in app.markdown)
+    assert "80%" not in shown
+    assert ":green-badge[Strong match]" in shown
