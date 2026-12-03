@@ -8,6 +8,7 @@ import uuid
 
 import streamlit as st
 
+from agents.symptom_aggregator import with_follow_up_answers
 from config import Config
 from utils.usage_limiter import UsageLimiter
 
@@ -61,13 +62,19 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-# Initialize session state
-if 'diagnosis_complete' not in st.session_state:
-    st.session_state.diagnosis_complete = False
+# Initialize session state. The page moves through three stages:
+# "describe" (symptoms text) -> "follow_up" (clarifying questions) -> "report"
+if 'stage' not in st.session_state:
+    st.session_state.stage = "describe"
 if 'results' not in st.session_state:
     st.session_state.results = None
 if 'session_id' not in st.session_state:
     st.session_state.session_id = str(uuid.uuid4())
+
+def start_over():
+    for key in ('results', 'error', 'symptoms', 'journey_input', 'journey_symptoms'):
+        st.session_state[key] = None
+    st.session_state.stage = "describe"
 
 @st.cache_resource
 def get_usage_limiter() -> UsageLimiter:
@@ -97,17 +104,11 @@ def client_key() -> str:
         return forwarded.split(",")[-1].strip()
     return st.context.ip_address or st.session_state.session_id
 
-def run_diagnosis(patient_input: str, location: str, on_progress):
-    """Run the diagnostic journey with this session's orchestrator"""
-    orchestrator = get_session_orchestrator()
+def run_async(coroutine):
+    """Run one coroutine on a fresh event loop (Streamlit scripts are synchronous)"""
     loop = asyncio.new_event_loop()
     try:
-        return loop.run_until_complete(orchestrator.run_diagnostic_journey(
-            patient_input=patient_input,
-            session_id=st.session_state.session_id,
-            patient_location=location,
-            on_progress=on_progress,
-        ))
+        return loop.run_until_complete(coroutine)
     finally:
         loop.close()
 
@@ -158,7 +159,15 @@ if not Config.GEMINI_API_KEY:
     st.stop()
 
 # Main content area
-if not st.session_state.diagnosis_complete:
+if st.session_state.get('error'):
+    st.error(f"❌ Error during analysis: {st.session_state.error}")
+    st.info("💡 Please wait a few moments and try again.")
+    if st.button("🔄 Start over"):
+        start_over()
+        st.rerun()
+    st.stop()
+
+if st.session_state.stage == "describe":
     st.markdown("### Describe Your Symptoms")
     
     st.markdown("""
@@ -188,29 +197,57 @@ frequent headaches. My mother had similar symptoms."""
             elif (wait := get_usage_limiter().try_acquire(client_key())) is not None:
                 st.error(f"⏳ Usage limit reached. Please try again in about {max(1, round(wait / 60))} minutes.")
             else:
-                # Save input and trigger diagnosis
                 st.session_state.patient_input = patient_input
-                st.session_state.diagnosis_complete = True
+                try:
+                    with st.spinner("📋 Reading your symptoms..."):
+                        symptoms = run_async(get_session_orchestrator().analyze_symptoms(
+                            patient_input, st.session_state.session_id))
+                except Exception as e:
+                    st.session_state.error = str(e)
+                    st.rerun()
+                st.session_state.symptoms = symptoms
+                if symptoms.questions_to_ask:
+                    st.session_state.stage = "follow_up"
+                else:
+                    st.session_state.journey_input = patient_input
+                    st.session_state.journey_symptoms = symptoms
+                    st.session_state.stage = "report"
                 st.rerun()
 
+elif st.session_state.stage == "follow_up":
+    symptoms = st.session_state.symptoms
+    st.markdown("### A few questions to refine the analysis")
+    st.markdown(f"**Symptoms identified so far:** {', '.join(symptoms.primary_symptoms) or 'none yet'}")
+    st.caption("Answer what you can and leave the rest blank. Your answers make the search more precise.")
+
+    with st.form("follow_up"):
+        answers = {
+            question: st.text_input(question, key=f"answer_{i}")
+            for i, question in enumerate(symptoms.questions_to_ask[:5])
+        }
+        col1, col2 = st.columns(2)
+        with col1:
+            continue_clicked = st.form_submit_button("Continue analysis", type="primary")
+        with col2:
+            skip_clicked = st.form_submit_button("Skip questions")
+
+    if continue_clicked or skip_clicked:
+        patient_input = st.session_state.patient_input
+        journey_input = with_follow_up_answers(patient_input, {} if skip_clicked else answers)
+        st.session_state.journey_input = journey_input
+        # Answers change the description, so it is analyzed again; otherwise reuse the profile
+        st.session_state.journey_symptoms = symptoms if journey_input == patient_input else None
+        st.session_state.stage = "report"
+        st.rerun()
+
 else:
-    # Show the patient input
     st.markdown("### Your Symptoms")
-    patient_input = st.text_area(
+    st.text_area(
         "Symptoms being analyzed:",
-        value=st.session_state.get('patient_input', ''),
+        value=st.session_state.journey_input,
         height=150,
         disabled=True
     )
-    
-    if st.session_state.get('error'):
-        st.error(f"❌ Error during analysis: {st.session_state.error}")
-        st.info("💡 Please wait a few moments and try again.")
-        if st.button("🔄 Start over"):
-            st.session_state.diagnosis_complete = False
-            st.session_state.error = None
-            st.rerun()
-        st.stop()
 
     if st.session_state.results is None:
         with st.status("🔬 Analyzing your symptoms... This usually takes under a minute.", expanded=True) as status:
@@ -219,7 +256,13 @@ else:
                 st.write(message)
 
             try:
-                st.session_state.results = run_diagnosis(patient_input, location, show_progress)
+                st.session_state.results = run_async(get_session_orchestrator().run_diagnostic_journey(
+                    patient_input=st.session_state.journey_input,
+                    session_id=st.session_state.session_id,
+                    patient_location=location,
+                    on_progress=show_progress,
+                    symptoms=st.session_state.journey_symptoms,
+                ))
                 status.update(label="✅ Analysis complete!", state="complete", expanded=False)
             except Exception as e:
                 status.update(label="❌ Analysis failed", state="error")
@@ -331,14 +374,18 @@ else:
         st.markdown("---")
         st.warning(f"⚠️ {report.disclaimer}")
 
-        # Reset button
+        st.download_button(
+            "📄 Download report (Markdown)",
+            data=report.to_markdown(),
+            file_name="rarepath-report.md",
+            mime="text/markdown",
+        )
+
         st.markdown("---")
         col1, col2, col3 = st.columns([1, 2, 1])
         with col2:
             if st.button("Start New Analysis"):
-                st.session_state.diagnosis_complete = False
-                st.session_state.results = None
-                st.session_state.patient_input = ""
+                start_over()
                 st.rerun()
 
 # Footer

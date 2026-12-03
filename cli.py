@@ -2,13 +2,17 @@
 RarePath AI - command line interface
 
 Usage:
-    python cli.py          # describe your own symptoms
-    python cli.py --demo   # run the built-in example case
+    python cli.py                        # describe your symptoms and answer follow-up questions
+    python cli.py --demo                 # run the built-in example case
+    python cli.py --markdown report.md   # also save the report as Markdown
 """
 
 import argparse
 import asyncio
+from typing import Dict, List
+
 from agents.orchestrator import RarePathOrchestrator
+from agents.symptom_aggregator import with_follow_up_answers
 from config import Config
 from models import Report
 
@@ -32,6 +36,12 @@ def read_symptoms() -> str:
             break
         lines.append(line)
     return "\n".join(lines).strip()
+
+
+def ask_follow_up(questions: List[str]) -> Dict[str, str]:
+    """Ask the clarifying questions; an empty answer skips one"""
+    print("\n❓ A few questions to refine the analysis (press Enter to skip any):")
+    return {question: input(f"\n{question}\n> ") for question in questions}
 
 
 def section(title: str):
@@ -127,6 +137,7 @@ async def main():
     parser = argparse.ArgumentParser(description="RarePath AI - rare disease diagnostic assistant")
     parser.add_argument("--demo", action="store_true", help="run the built-in example case")
     parser.add_argument("--location", help="city, state or country used to find specialists")
+    parser.add_argument("--markdown", metavar="PATH", help="also save the report as a Markdown file")
     args = parser.parse_args()
 
     if not Config.GEMINI_API_KEY:
@@ -153,8 +164,14 @@ async def main():
     print("\n" + "=" * 60)
     orchestrator = RarePathOrchestrator(Config.GEMINI_API_KEY)
     try:
+        print("📋 Analyzing your symptoms...")
+        symptoms = await orchestrator.analyze_symptoms(patient_input)
+        if symptoms.questions_to_ask and not args.demo:
+            journey_input = with_follow_up_answers(patient_input, ask_follow_up(symptoms.questions_to_ask[:5]))
+            if journey_input != patient_input:
+                patient_input, symptoms = journey_input, None  # analyze again with the answers
         report = await orchestrator.run_diagnostic_journey(
-            patient_input, patient_location=location, on_progress=print
+            patient_input, patient_location=location, on_progress=print, symptoms=symptoms
         )
     except Exception as e:
         print(f"\n❌ Error during diagnostic journey: {e}")
@@ -166,6 +183,10 @@ async def main():
 
     display_report(report)
     orchestrator.logger.print_summary()
+    if args.markdown:
+        with open(args.markdown, "w", encoding="utf-8") as f:
+            f.write(report.to_markdown())
+        print(f"\n📄 Report saved to {args.markdown}")
 
 
 if __name__ == "__main__":

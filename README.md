@@ -22,11 +22,11 @@ Patients with rare diseases face an average **diagnostic odyssey of 5-7 years**,
 ## 💡 Solution
 
 RarePath AI is an agentic system that:
-1. **Aggregates symptoms** over time through structured interviews
+1. **Aggregates symptoms** and asks follow-up questions about what is missing
 2. **Searches medical literature** for matching rare conditions
 3. **Finds specialists** who treat suspected conditions
 4. **Matches clinical trials** for research participation
-5. **Generates physician-ready reports** to facilitate diagnosis
+5. **Generates physician-ready reports** with cited PubMed articles, downloadable as Markdown
 
 ## 🏗️ Architecture
 
@@ -87,8 +87,9 @@ streamlit run app_streamlit.py
 # The app will open at http://localhost:8501
 
 # Or use the command line
-python cli.py          # describe your own symptoms
-python cli.py --demo   # run the built-in example case
+python cli.py                        # describe your symptoms and answer follow-up questions
+python cli.py --demo                 # run the built-in example case
+python cli.py --markdown report.md   # also save the report as Markdown
 ```
 
 ## 🌐 Deployment

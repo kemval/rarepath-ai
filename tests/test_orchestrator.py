@@ -192,3 +192,13 @@ async def test_progress_is_reported_step_by_step(orchestrator):
     assert messages[0] == "📋 Analyzing your symptoms..."
     assert "✓ Found 2 potential conditions" in messages
     assert messages[-1].startswith("✓ Report ready")
+
+
+async def test_precomputed_symptoms_are_not_analyzed_again(orchestrator, gemini):
+    symptoms = await orchestrator.analyze_symptoms("joint pain and bruising")
+    assert symptoms.questions_to_ask == ["Do you have dislocations?"]
+
+    report = await orchestrator.run_diagnostic_journey("joint pain and bruising", symptoms=symptoms)
+
+    assert gemini.calls["symptoms"] == 1
+    assert report.symptom_profile == symptoms

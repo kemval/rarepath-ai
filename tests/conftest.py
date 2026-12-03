@@ -7,7 +7,9 @@ import asyncio
 import json
 from types import SimpleNamespace
 
+import aiohttp
 import pytest
+from yarl import URL
 from google.genai import types
 
 from models import Article, ClinicalTrial
@@ -107,6 +109,24 @@ def no_sleep(monkeypatch):
     async def instant(_seconds, result=None):
         return await _real_sleep(0, result)
     monkeypatch.setattr(asyncio, "sleep", instant)
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    """Fail any test that would reach the real Gemini API or a non-local host"""
+    from google.genai import models as genai_models
+
+    async def real_gemini_call(*args, **kwargs):
+        raise AssertionError("A test tried to call the real Gemini API")
+    monkeypatch.setattr(genai_models.AsyncModels, "generate_content", real_gemini_call)
+
+    real_request = aiohttp.ClientSession._request
+
+    async def local_only(self, method, url, *args, **kwargs):
+        if URL(str(url)).host not in ("127.0.0.1", "localhost", "::1"):
+            raise AssertionError(f"A test tried to reach {url}")
+        return await real_request(self, method, url, *args, **kwargs)
+    monkeypatch.setattr(aiohttp.ClientSession, "_request", local_only)
 
 
 @pytest.fixture

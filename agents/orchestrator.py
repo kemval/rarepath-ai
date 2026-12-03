@@ -11,7 +11,7 @@ from agents.specialist_finder import SpecialistFinderAgent
 from agents.symptom_aggregator import SymptomAggregatorAgent
 from agents.trial_matcher import TrialMatcherAgent
 from config import Config
-from models import Report, SearchWarnings
+from models import Report, SearchWarnings, SymptomProfile
 from tools.clinical_trials_tool import ClinicalTrialsTool
 from tools.pubmed_tool import PubMedTool
 from utils.logger import RarePathLogger
@@ -47,15 +47,26 @@ class RarePathOrchestrator:
         self.memory_bank = MemoryBank()
         self.logger = RarePathLogger()
 
+    async def analyze_symptoms(self, patient_input: str, session_id: str = "default") -> SymptomProfile:
+        """
+        First step on its own, so the UIs can ask the clarifying questions in
+        profile.questions_to_ask before running the rest of the journey.
+        """
+        symptoms = await self.symptom_agent.collect_symptoms(patient_input, session_id)
+        self.memory_bank.store_session(session_id, {'symptoms': symptoms.model_dump()})
+        return symptoms
+
     async def run_diagnostic_journey(
         self,
         patient_input: str,
         session_id: str = "default",
         patient_location: str = "United States",
         on_progress: Optional[ProgressCallback] = None,
+        symptoms: Optional[SymptomProfile] = None,
     ) -> Report:
         """
-        Run the complete diagnostic journey.
+        Run the complete diagnostic journey. Pass `symptoms` from
+        analyze_symptoms() to skip analyzing the same input again.
 
         Raises only if the symptoms cannot be analyzed; any later failure is
         recorded in report.warnings and the report is still produced.
@@ -67,10 +78,10 @@ class RarePathOrchestrator:
         self.logger.log_agent_call("Orchestrator", "start_journey")
 
         try:
-            progress("📋 Analyzing your symptoms...")
-            symptoms = await self.symptom_agent.collect_symptoms(patient_input, session_id)
-            self.memory_bank.store_session(session_id, {'symptoms': symptoms.model_dump()})
-            progress(f"✓ Identified {len(symptoms.primary_symptoms)} symptoms")
+            if symptoms is None:
+                progress("📋 Analyzing your symptoms...")
+                symptoms = await self.analyze_symptoms(patient_input, session_id)
+            progress(f"✓ Working with {len(symptoms.primary_symptoms)} symptoms")
 
             progress("🔍 Searching medical literature...")
             conditions = await self._attempt(

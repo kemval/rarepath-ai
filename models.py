@@ -134,3 +134,50 @@ class Report(BaseModel):
     warnings: SearchWarnings = Field(default_factory=SearchWarnings)
     total_time_seconds: float = 0.0
     disclaimer: str = DISCLAIMER
+
+    def to_markdown(self) -> str:
+        """The report as a Markdown document the patient can take to a doctor"""
+        lines = ["# RarePath AI report", "", f"> {self.disclaimer}", "", "## Summary", "", self.executive_summary]
+
+        profile = self.symptom_profile
+        lines += ["", "## Symptoms", ""] + [f"- {s}" for s in profile.primary_symptoms]
+        for label, value in (("Timeline", profile.timeline), ("Severity", profile.severity),
+                             ("Frequency", profile.frequency), ("Family history", profile.family_history)):
+            if value:
+                lines.append(f"- **{label}:** {value}")
+
+        lines += ["", "## Conditions to discuss with a doctor", ""]
+        if self.warnings.conditions_failed:
+            lines.append("_The literature search failed; this list is incomplete._")
+        for i, condition in enumerate(self.potential_diagnoses, 1):
+            lines += ["", f"### {i}. {condition.name} ({condition.confidence:.0%})"]
+            if condition.rationale:
+                lines += ["", condition.rationale]
+            for label, items in (("Matching symptoms", condition.matching_symptoms),
+                                 ("Tests to confirm or rule out", condition.diagnostic_tests),
+                                 ("Symptoms worth checking", condition.additional_symptoms_to_check)):
+                if items:
+                    lines.append(f"- **{label}:** {', '.join(items)}")
+            if condition.pmids:
+                links = ", ".join(f"[PMID {p}]({u})" for p, u in zip(condition.pmids, condition.pubmed_urls))
+                lines.append(f"- **Supporting articles:** {links}")
+
+        lines += ["", "## Clinical trials", ""]
+        if self.clinical_trials and not self.trials_near_location:
+            lines.append("_No recruiting trials were found near you; these are in other locations._\n")
+        lines += [f"- [{t.title}]({t.url}) ({t.nct_id}, {t.status})" for t in self.clinical_trials]
+
+        sections = (
+            ("Specialists", [(s.condition, s.recommendations, s.sources) for s in self.specialist_recommendations]),
+            ("Patient communities", [(c.condition, c.resources, c.sources) for c in self.community_resources]),
+        )
+        for title, entries in sections:
+            lines += ["", f"## {title}"]
+            for condition, text, sources in entries:
+                lines += ["", f"### {condition}", "", text]
+                if sources:
+                    lines.append("\nSources: " + ", ".join(f"[{src.title}]({src.url})" for src in sources))
+
+        lines += ["", "## Next steps", ""] + [f"- {step}" for step in self.next_steps]
+        lines += ["", "## Questions for your doctor", ""] + [f"- {q}" for q in self.questions_for_doctor]
+        return "\n".join(lines) + "\n"
